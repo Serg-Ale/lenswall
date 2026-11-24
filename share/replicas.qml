@@ -783,7 +783,9 @@ Window {
         property string sub: ""
         property string tecla: ""
         property bool ativo: false
+        property string ajuda: ""
         signal clicado
+        signal ajudando(string texto, bool dentro)
         implicitHeight: 62
         radius: 12
         color: ativo ? "#2f6df6" : (ma.containsMouse ? "#323744" : "#23262e")
@@ -802,12 +804,19 @@ Window {
             color: "#0f1115"; border.color: "#3a3f4b"
             Text { id: kt; anchors.centerIn: parent; text: bt.tecla; color: "#c7cbd6"; font.pixelSize: 13; font.family: "monospace" }
         }
-        MouseArea { id: ma; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: bt.clicado() }
+        MouseArea {
+            id: ma
+            anchors.fill: parent
+            hoverEnabled: true
+            cursorShape: Qt.PointingHandCursor
+            onClicked: bt.clicado()
+            onContainsMouseChanged: bt.ajudando(bt.ajuda, containsMouse)
+        }
     }
 
     MouseArea {  // faixa fina no topo que chama o painel
         anchors { left: parent.left; right: parent.right; top: parent.top }
-        height: 18
+        height: 40
         z: 290
         hoverEnabled: true
         enabled: !raiz.editando && !painel.aberto
@@ -821,6 +830,31 @@ Window {
         readonly property var nomesPerfil: ({auto: "auto", apresentador: "apresentador", jogo: "jogo", codigo: "código", filme: "filme"})
         readonly property var teclasModo: ["Z", "Espaço", "A", "T", "L", "E"]
         function fechar() { aberto = false; fixo = false; }
+        property string ajudaHover: ""
+        function ajudar(t, dentro) { if (dentro) ajudaHover = t; else if (ajudaHover === t) ajudaHover = ""; }
+        readonly property var descPerfil: ({
+            auto: "Escolhe o perfil sozinho pelo tamanho do rosto no quadro: rosto grande é apresentador, câmera pequena num canto é jogo/streamer.",
+            apresentador: "Uma pessoa falando para a câmera (podcast, aula, entrevista): o rosto fica grande e o resto vira apoio.",
+            jogo: "Gameplay com a câmera do streamer num canto: câmera, cantos do jogo (vida, mapa), texto e onde há ação.",
+            codigo: "Código, slides ou terminal: o texto é o que importa, então as lentes ampliam metades, terminal e barra lateral.",
+            filme: "Filme ou série: o quadro em terços, a legenda sempre à vista e onde a cena se mexe."
+        })
+        readonly property var descLayout: ({
+            "assistir": "Panorama no meio e, no ponto doce de baixo, o que você consome: rosto, ação e texto.",
+            "expressão": "Olhos e boca ampliados para ler a expressão de quem fala.",
+            "foco": "O rosto grande no ponto doce, com o panorama abaixo.",
+            "metades": "O quadro dividido em esquerda e direita, ampliadas.",
+            "cantos": "Os três cantos do jogo (HUD, mapa, vida) em lentes próprias.",
+            "terminal": "A faixa do terminal ampliada, com o resto do código acima.",
+            "painéis": "Barra lateral, topo e terminal cada um na sua lente.",
+            "cinema": "O filme em terços (esquerda, centro, direita) com a legenda embaixo.",
+            "ação": "Onde a cena se mexe ganha uma lente grande, acompanhando o movimento.",
+            "close": "Uma ampliação do centro da cena, para ver detalhe.",
+            "paredão": "O mesmo quadro remontado em ×5 a ×1 peças; a abstração cresce para cima.",
+            "lupa": "Mexa o mouse sobre a lente de referência: as ampliações (5×, 3,2×, 2×) seguem o ponto."
+        })
+        readonly property string ajudaPadrao: "Perfil em uso: " + raiz.perfilAtual.nome + (raiz.perfil === "auto" ? " (escolhido pelo auto)" : "") + ". "
+            + descPerfil[raiz.efetivo] + "  Lentes: " + Object.keys(raiz.perfilAtual.slots).map(function (k) { return raiz.perfilAtual.slots[k].nome; }).join(", ") + "."
         visible: y > -height
         y: aberto && !raiz.editando ? 0 : -height
         Behavior on y { NumberAnimation { duration: 180; easing.type: Easing.OutCubic } }
@@ -831,13 +865,12 @@ Window {
         bottomLeftRadius: 20; bottomRightRadius: 20
         border.color: "#2a2e38"
 
-        MouseArea {  // engole o mouse (a lupa embaixo não deve mexer) e cuida de fechar quando ele sai
+        MouseArea { anchors.fill: parent; hoverEnabled: true }  // engole o mouse: a lupa embaixo não deve mexer
+        HoverHandler {  // vê o mouse mesmo sobre os botões (um MouseArea pai perderia o hover para eles)
             id: sobre
-            anchors.fill: parent
-            hoverEnabled: true
-            onContainsMouseChanged: if (!containsMouse && !painel.fixo) esconder.restart(); else esconder.stop()
+            onHoveredChanged: if (hovered) esconder.stop(); else if (!painel.fixo) esconder.restart()
         }
-        Timer { id: esconder; interval: 700; onTriggered: painel.aberto = false }
+        Timer { id: esconder; interval: 3000; onTriggered: if (!sobre.hovered && !painel.fixo) painel.aberto = false }
 
         Column {
             id: conteudo
@@ -858,6 +891,8 @@ Window {
                     id: fixar
                     width: 150; implicitHeight: 34
                     texto: painel.fixo ? "fixo" : "fixar"; tecla: "M"; ativo: painel.fixo
+                    ajuda: "Fixar: mantém o painel aberto (senão ele fecha 3 s depois de você tirar o mouse). Tecla M."
+                    onAjudando: (t, d) => painel.ajudar(t, d)
                     onClicado: painel.fixo = !painel.fixo
                 }
             }
@@ -874,6 +909,10 @@ Window {
                         sub: modelData === "auto" ? "agora: " + painel.nomesPerfil[raiz.escolhaAuto] : ""
                         tecla: modelData === "auto" ? "P" : ""
                         ativo: raiz.perfil === modelData
+                        ajuda: (modelData === "auto" ? "Auto: " : "Perfil " + painel.nomesPerfil[modelData] + ": ") + painel.descPerfil[modelData]
+                              + (modelData === "auto" ? " Agora: " + painel.nomesPerfil[raiz.escolhaAuto] + "." : "  Lentes: "
+                                 + Object.keys(raiz.perfis[modelData].slots).map(function (k) { return raiz.perfis[modelData].slots[k].nome; }).join(", ") + ".")
+                        onAjudando: (t, d) => painel.ajudar(t, d)
                         onClicado: raiz.trocarPerfil(modelData)
                     }
                 }
@@ -918,7 +957,14 @@ Window {
                             text: (miniatura.index + 1) + "  " + miniatura.modelData.nome
                             color: miniatura.ativo ? "white" : "#aeb4c2"; font.pixelSize: 15; font.bold: miniatura.ativo
                         }
-                        MouseArea { id: mm; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: raiz.irLayout(miniatura.index) }
+                        MouseArea {
+                            id: mm
+                            anchors.fill: parent
+                            hoverEnabled: true
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: raiz.irLayout(miniatura.index)
+                            onContainsMouseChanged: painel.ajudar("Layout " + miniatura.modelData.nome + ": " + (painel.descLayout[miniatura.modelData.nome] || ""), containsMouse)
+                        }
                     }
                 }
             }
@@ -927,12 +973,24 @@ Window {
             Grid {
                 columns: 3; spacing: 8
                 readonly property real larg: (conteudo.width - 16) / 3
-                Botao { width: parent.larg; texto: "Paredão"; sub: "o quadro inteiro em cada célula"; tecla: "Z"; ativo: !raiz.pecas; onClicado: raiz.pecas = !raiz.pecas }
-                Botao { width: parent.larg; texto: "Vídeo cru"; sub: "inteiro, com fundo desfocado"; tecla: "Espaço"; ativo: raiz.cru; onClicado: raiz.cru = !raiz.cru }
-                Botao { width: parent.larg; texto: "Rosto auto"; sub: "lentes seguem o rosto"; tecla: "A"; ativo: raiz.autoRosto; onClicado: raiz.autoRosto = !raiz.autoRosto }
-                Botao { width: parent.larg; texto: "Texto auto"; sub: "legenda aparece sozinha"; tecla: "T"; ativo: raiz.autoTexto; onClicado: raiz.definirAutoTexto(!raiz.autoTexto) }
-                Botao { width: parent.larg; texto: "Rótulos"; sub: "nome de cada lente"; tecla: "L"; ativo: raiz.rotulosFixos; onClicado: raiz.rotulosFixos = !raiz.rotulosFixos }
-                Botao { width: parent.larg; texto: "Editar lentes"; sub: "arraste e marque"; tecla: "E"; ativo: false; onClicado: { raiz.editando = true; editor.sel = Qt.rect(0, 0, 0, 0); } }
+                Botao { width: parent.larg; texto: "Paredão"; sub: "o quadro inteiro em cada célula"; tecla: "Z"; ativo: !raiz.pecas; ajuda: "Paredão: cada célula mostra o quadro inteiro, preenchendo tudo. Bom para ver o vídeo todo em qualquer lugar da tela."; onAjudando: (t, d) => painel.ajudar(t, d); onClicado: raiz.pecas = !raiz.pecas }
+                Botao { width: parent.larg; texto: "Vídeo cru"; sub: "inteiro, com fundo desfocado"; tecla: "Espaço"; ativo: raiz.cru; ajuda: "Vídeo cru: o vídeo inteiro, sem cortes, com o próprio vídeo desfocado ao fundo. Desliga as lentes."; onAjudando: (t, d) => painel.ajudar(t, d); onClicado: raiz.cru = !raiz.cru }
+                Botao { width: parent.larg; texto: "Rosto auto"; sub: "lentes seguem o rosto"; tecla: "A"; ativo: raiz.autoRosto; ajuda: "Rosto auto: as lentes de rosto seguem o rosto detectado. Desligado, usam a região padrão ou a que você marcou."; onAjudando: (t, d) => painel.ajudar(t, d); onClicado: raiz.autoRosto = !raiz.autoRosto }
+                Botao { width: parent.larg; texto: "Texto auto"; sub: "legenda aparece sozinha"; tecla: "T"; ativo: raiz.autoTexto; ajuda: "Texto auto: a lente de legenda/texto aparece sozinha quando há texto no quadro. Desligado, só a que você marcou."; onAjudando: (t, d) => painel.ajudar(t, d); onClicado: raiz.definirAutoTexto(!raiz.autoTexto) }
+                Botao { width: parent.larg; texto: "Rótulos"; sub: "nome de cada lente"; tecla: "L"; ativo: raiz.rotulosFixos; ajuda: "Rótulos: mostra o nome de cada lente sobre ela, para saber o que cada uma enquadra."; onAjudando: (t, d) => painel.ajudar(t, d); onClicado: raiz.rotulosFixos = !raiz.rotulosFixos }
+                Botao { width: parent.larg; texto: "Editar lentes"; sub: "arraste e marque"; tecla: "E"; ativo: false; ajuda: "Editar lentes: mostra o quadro cru; arraste um retângulo e aperte o número da lente para marcar ela à mão."; onAjudando: (t, d) => painel.ajudar(t, d); onClicado: { raiz.editando = true; editor.sel = Qt.rect(0, 0, 0, 0); } }
+            }
+
+            Rectangle {
+                width: parent.width; height: 92; radius: 12
+                color: "#171a21"; border.color: "#2e323c"
+                Text {
+                    anchors { fill: parent; margins: 14 }
+                    verticalAlignment: Text.AlignVCenter
+                    wrapMode: Text.WordWrap; elide: Text.ElideRight; maximumLineCount: 4
+                    color: "#d7dbe6"; font.pixelSize: 15
+                    text: painel.ajudaHover !== "" ? painel.ajudaHover : painel.ajudaPadrao
+                }
             }
 
             Row {
@@ -941,7 +999,7 @@ Window {
                     width: conteudo.width - fechar.width - 8
                     anchors.verticalCenter: parent.verticalCenter
                     color: "#7d8496"; font.pixelSize: 13; wrapMode: Text.WordWrap
-                    text: "Tab próximo layout · 1-5 layout · P próximo perfil · M fixa o painel · Esc fecha o painel (e, sem ele, o visualizador)"
+                    text: "Teclas: 1-5 layout · Tab próximo · P perfil · M fixa o painel · Esc fecha"
                 }
                 Botao { id: fechar; width: 150; implicitHeight: 34; texto: "Encerrar"; onClicado: Qt.quit() }
             }
