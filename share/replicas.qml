@@ -406,6 +406,8 @@ Window {
         }
         return out;
     }
+    // a lente de referência da lupa: o quadro inteiro, onde o mouse aponta (não é um índice fixo: o ambiente tem 5 células)
+    readonly property var celulaRef: celulas.find(function (c) { return c.rotulo.indexOf("referência") === 0; }) || null
     readonly property var vazia: ({x: width / 2, y: height / 2, w: 0, h: 0, sx: 0, sy: 0, sw: 1, sh: 1, fit: 0, vivo: false, rotulo: "", dim: 1})
     readonly property bool rotulos: rotulosFixos || dica.opacity > 0.05
 
@@ -607,7 +609,7 @@ Window {
     Repeater {
         model: raiz.layouts[raiz.layoutAtual].nome === "lupa" && raiz.pecas && !raiz.cru && !raiz.editando ? 1 : 0
         delegate: Rectangle {
-            readonly property var ref: raiz.celulas[3] || raiz.vazia
+            readonly property var ref: raiz.celulaRef || raiz.vazia
             readonly property real fw: 1 / 5
             x: ref.x + Math.min(Math.max(raiz.foco_x - fw / 2, 0), 1 - fw) * ref.w
             y: ref.y + Math.min(Math.max(raiz.foco_y - fw / 2, 0), 1 - fw) * ref.h
@@ -625,7 +627,7 @@ Window {
         hoverEnabled: true
         enabled: raiz.layouts[raiz.layoutAtual].nome === "lupa" && !raiz.cru && !raiz.editando
         onPositionChanged: (m) => {
-            var r = raiz.celulas[3];
+            var r = raiz.celulaRef;
             if (r && m.y >= r.y && m.y <= r.y + r.h) {
                 raiz.foco_x = Math.min(Math.max((m.x - r.x) / r.w, 0), 1);
                 raiz.foco_y = Math.min(Math.max((m.y - r.y) / r.h, 0), 1);
