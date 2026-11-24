@@ -1,0 +1,72 @@
+#!/bin/bash
+# Parede de vídeos no monitor vertical (script KWin `parede`; o ~/.local/bin/parede-vigia a aciona sozinho).
+#   parede [--pausado] [--start=s] [url...]   abre cada URL num mpv (sem args, usa a área de transferência)
+#   parede som <tit>  só a janela "parede-<n> ..." fica com som (chamado pelo KWin ao mudar o foco)
+#   parede demo       abre 4 vídeos de teste para ver a grade inteira
+#   parede replicas   réplicas ao vivo do Zen (captura PipeWire) no vertical; `parede replicas parar`
+#   parede fechar     fecha todos
+# Cada mpv tem um socket em $XDG_RUNTIME_DIR/parede/<n>.sock, por onde o som é trocado.
+set -euo pipefail
+dir="${XDG_RUNTIME_DIR:-/run/user/$UID}/parede"
+mkdir -p "$dir"
+
+vivo() { socat -u /dev/null "UNIX-CONNECT:$1" 2>/dev/null; }
+enviar() { echo "$2" | socat - "UNIX-CONNECT:$1" >/dev/null 2>&1 || true; }
+
+for s in "$dir"/*.sock; do [ -S "$s" ] && ! vivo "$s" && rm -f "$s"; done
+
+case "${1:-}" in
+    som)
+        [ -e "$dir/zen-toca" ] && exit 0  # o som é do Zen: o espelho continua mudo (o vigia solta a trava)
+        n="${2:-}"; n="${n#parede-}"; n="${n%% *}"
+        for s in "$dir"/*.sock; do
+            [ -S "$s" ] || continue
+            mudo=true; [ "$(basename "$s" .sock)" = "$n" ] && mudo=false
+            enviar "$s" "{\"command\":[\"set_property\",\"mute\",$mudo]}"
+        done ;;
+    demo)  # 4 vídeos públicos de uma vez, para ver a grade inteira
+        exec "$0" \
+            "https://www.youtube.com/watch?v=aqz-KE-bpKQ" "https://www.youtube.com/watch?v=eRsGyueVLvQ" \
+            "https://www.youtube.com/watch?v=R6MlUcmOul8" "https://www.youtube.com/watch?v=jNQXAC9IVRw" ;;
+    replicas)  # captura a janela do Zen e mostra réplicas dela no vertical; `parede replicas parar` encerra
+        case "${2:-}" in
+            parar) systemctl --user stop parede-replicas.service; exit 0 ;;
+            layout) printf '{"layout": %d, "t": %s}' "$(( ${3:?uso: parede replicas layout 1-5} - 1 ))" "$(date +%s%N)" > "$HOME/.local/state/parede/controle.json"; exit 0 ;;
+            perfil)  # parede replicas perfil apresentador|jogo|codigo|filme
+                printf '{"perfil": "%s", "t": %s}' "${3:?apresentador|jogo|codigo|filme}" "$(date +%s%N)" > "$HOME/.local/state/parede/controle.json"; exit 0 ;;
+            cru|pecas|editar|rotulos|auto|texto)  # cada um aceita true|false
+                printf '{"%s": %s, "t": %s}' "$2" "${3:-true}" "$(date +%s%N)" > "$HOME/.local/state/parede/controle.json"; exit 0 ;;
+            lente)  # parede replicas lente rosto|texto|l1|l2|l3 sx sy sw sh   (frações 0..1 do vídeo; para o slot `video`, da janela)
+                printf '{"marcar": {"slot": "%s", "sx": %s, "sy": %s, "sw": %s, "sh": %s}, "t": %s}' "${3:?slot}" "${4:?sx}" "${5:?sy}" "${6:?sw}" "${7:?sh}" "$(date +%s%N)" > "$HOME/.local/state/parede/controle.json"; exit 0 ;;
+            escolher)  # esquece a janela capturada: o KDE pergunta de novo (ex.: para capturar o Stremio)
+                systemctl --user stop parede-replicas.service 2>/dev/null; rm -f "$HOME/.local/state/parede/restore-token" ;;
+        esac
+        exec systemd-run --user --collect --quiet --unit=parede-replicas --setenv=PATH="$PATH" "$HOME/.local/bin/parede-captura" ;;
+    fechar)
+        for s in "$dir"/*.sock; do [ -S "$s" ] && enviar "$s" '{"command":["quit"]}'; done ;;
+    *)
+        extras=(); pausado=no; imprimir=no
+        while [[ "${1:-}" == --* ]]; do
+            case "$1" in
+                --pausado) pausado=yes ;;
+                --imprimir-n) imprimir=yes ;;
+                --start=*) extras+=("$1") ;;
+                *) echo "opção desconhecida: $1" >&2; exit 2 ;;
+            esac
+            shift
+        done
+        urls=("$@")
+        [ ${#urls[@]} -eq 0 ] && mapfile -t urls < <(wl-paste --no-newline | tr -s ' \n' '\n\n' | grep -E '^(https?://|/)' || true)
+        [ ${#urls[@]} -eq 0 ] && { echo "uso: parede [--pausado] [--start=s] [url...] | som <titulo> | fechar" >&2; exit 2; }
+        for url in "${urls[@]}"; do
+            n=1; while [ -S "$dir/$n.sock" ]; do n=$((n + 1)); done
+            mudo=yes; [ "$n" = 1 ] && [ "$pausado" = no ] && mudo=no
+            systemd-run --user --collect --quiet --setenv=PATH="$PATH" --unit="parede-$n-$RANDOM" -- mpv \
+                --wayland-app-id=mpv-parede --title="parede-$n \${media-title}" --input-ipc-server="$dir/$n.sock" \
+                --fs=no --keepaspect-window=no --save-position-on-quit=no --no-resume-playback --force-window=immediate --no-terminal \
+                --mute="$mudo" --pause="$pausado" "${extras[@]}" \
+                --ytdl-format='bv*[height<=720]+ba/b[height<=720]' -- "$url"
+            [ "$imprimir" = yes ] && echo "$n"
+            sleep 0.4
+        done ;;
+esac

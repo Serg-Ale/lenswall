@@ -1,0 +1,12 @@
+[Unit]
+Description=Vigia da parede de vídeos (leva para o vertical o vídeo que você deixou de ver)
+After=graphical-session.target
+
+[Service]
+ExecStart=%h/.local/bin/parede-vigia
+Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin
+Restart=on-failure
+RestartSec=3
+
+[Install]
+WantedBy=graphical-session.target

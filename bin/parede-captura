@@ -1,0 +1,86 @@
+#!/usr/bin/env python3
+"""Captura uma janela (a do Zen) pelo portal ScreenCast e abre o visualizador de réplicas da parede.
+
+A primeira vez o KDE pergunta qual janela capturar; o token de restauração fica em
+~/.local/state/parede/restore-token e as vezes seguintes não perguntam. O visualizador (replicas.qml)
+mostra o mesmo quadro várias vezes, cada réplica com um recorte ou layout diferente. Fechar o
+visualizador (Esc) encerra a captura.
+"""
+import json
+import os
+import subprocess
+import sys
+
+import dbus
+from dbus.mainloop.glib import DBusGMainLoop
+from gi.repository import GLib
+
+ESTADO = os.path.expanduser("~/.local/state/parede")
+RUNTIME = os.path.join(os.environ.get("XDG_RUNTIME_DIR", f"/run/user/{os.getuid()}"), "parede")
+TOKEN = os.path.join(ESTADO, "restore-token")
+QML = os.path.expanduser("~/.local/share/parede/replicas.qml")
+PORTAL = "org.freedesktop.portal"
+
+DBusGMainLoop(set_as_default=True)
+bus = dbus.SessionBus()
+sc = dbus.Interface(bus.get_object(f"{PORTAL}.Desktop", "/org/freedesktop/portal/desktop"), f"{PORTAL}.ScreenCast")
+remetente = bus.get_unique_name()[1:].replace(".", "_")
+contador = 0
+
+
+def pedir(metodo, *args, opcoes, espera_s=180):
+    """Chama um método do portal e espera a resposta assíncrona (sinal Response do Request)."""
+    global contador
+    contador += 1
+    ficha = f"parede{os.getpid()}x{contador}"
+    opcoes["handle_token"] = ficha
+    caminho = f"/org/freedesktop/portal/desktop/request/{remetente}/{ficha}"
+    laço, resposta = GLib.MainLoop(), {}
+
+    def ao_responder(codigo, resultados):
+        resposta["codigo"], resposta["resultados"] = int(codigo), resultados
+        laço.quit()
+
+    bus.add_signal_receiver(ao_responder, "Response", f"{PORTAL}.Request", path=caminho)
+    metodo(*args, opcoes)
+    GLib.timeout_add_seconds(espera_s, laço.quit)
+    laço.run()
+    if resposta.get("codigo") != 0:
+        sys.exit(f"o portal recusou ou expirou em {getattr(metodo, '_method_name', '?')} (código {resposta.get('codigo')}; 1 = cancelado, 2 = encerrou)")
+    return resposta["resultados"]
+
+
+def main():
+    sessao = str(pedir(sc.CreateSession, opcoes={"session_handle_token": f"parede{os.getpid()}"})["session_handle"])
+    opcoes = {"types": dbus.UInt32(2), "multiple": False, "cursor_mode": dbus.UInt32(1), "persist_mode": dbus.UInt32(2)}
+    if os.path.exists(TOKEN):
+        opcoes["restore_token"] = open(TOKEN).read().strip()
+    pedir(sc.SelectSources, dbus.ObjectPath(sessao), opcoes=opcoes)
+    res = pedir(sc.Start, dbus.ObjectPath(sessao), "", opcoes={})
+    if res.get("restore_token"):
+        open(TOKEN, "w").write(str(res["restore_token"]))
+    no = int(res["streams"][0][0])
+    fd = sc.OpenPipeWireRemote(dbus.ObjectPath(sessao), {}).take()
+    # o QML não lê variáveis de ambiente: os caminhos e o nó vão num json ao lado dele
+    json.dump({"no": no, "fd": fd, "estado": "file://" + ESTADO, "runtime": RUNTIME},
+              open(os.path.join(os.path.dirname(QML), "captura.json"), "w"))
+    print(f"capturando o nó {no} (fd {fd})", flush=True)
+    try:  # comando velho do visualizador anterior não deve ser repetido
+        os.remove(os.path.join(ESTADO, "controle.json"))
+    except FileNotFoundError:
+        pass
+    env = dict(os.environ, QML_XHR_ALLOW_FILE_READ="1", QML_XHR_ALLOW_FILE_WRITE="1", QT_QPA_PLATFORM="wayland")
+    try:
+        os.remove(os.path.join(ESTADO, "rosto.json"))
+    except FileNotFoundError:
+        pass
+    os.makedirs(os.path.join(os.environ.get("XDG_RUNTIME_DIR", f"/run/user/{os.getuid()}"), "parede"), exist_ok=True)
+    rosto = subprocess.Popen([os.path.expanduser("~/.local/bin/parede-rosto")])  # lê a miniatura que o visualizador salva
+    try:
+        subprocess.run(["qml6", QML], env=env, pass_fds=[fd])
+    finally:
+        rosto.terminate()
+        dbus.Interface(bus.get_object(f"{PORTAL}.Desktop", sessao), f"{PORTAL}.Session").Close()
+
+
+main()

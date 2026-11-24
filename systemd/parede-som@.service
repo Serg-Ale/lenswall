@@ -1,0 +1,6 @@
+[Unit]
+Description=Passa o som da parede de vídeos para a janela parede-%i
+
+[Service]
+Type=oneshot
+ExecStart=%h/.local/bin/parede som parede-%i

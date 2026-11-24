@@ -1,0 +1,227 @@
+#!/usr/bin/env python3
+"""Vigia da parede de vídeos: espelha no vertical o vídeo do YouTube que você está vendo no Zen.
+
+O Zen expõe o player por MPRIS (título, URL, posição, Pause/Play) e o script KWin `parede` avisa quais
+janelas do Zen estão visíveis (método Zen deste serviço). Tocando um vídeo do YouTube com o Zen visível,
+o vigia abre o mesmo vídeo na parede, mudo e sincronizado (pausa, retoma e pulos do Zen acompanham). Se
+você sai do vídeo (outra aba, janela minimizada) e ele segue tocando, o som passa para o espelho e o Zen
+pausa; ao voltar, o Zen retoma de onde o espelho estava.
+"""
+import json
+import os
+import re
+import socket
+import subprocess
+import time
+import urllib.parse
+
+import dbus
+import dbus.service
+from dbus.mainloop.glib import DBusGMainLoop
+from gi.repository import GLib
+
+NOME = os.environ.get("PAREDE_VIGIA_NOME", "org.parede.Vigia")
+PREFIXO = os.environ.get("PAREDE_PLAYER_PREFIXO", "org.mpris.MediaPlayer2.firefox")
+PAREDE = os.path.expanduser("~/.local/bin/parede")
+SOCKETS = os.path.join(os.environ.get("XDG_RUNTIME_DIR", f"/run/user/{os.getuid()}"), "parede")
+ZEN_TOCA = os.path.join(SOCKETS, "zen-toca")  # existe enquanto o som é do Zen: `parede som` não destrava o espelho
+SITES = {"www.youtube.com", "youtube.com", "m.youtube.com", "youtu.be"}  # music.youtube.com fica de fora
+AUSENTE_TICKS = 2     # segundos sem ver o vídeo antes de passar o som para o espelho (aguenta o título piscando)
+ABERTURA_S = 8        # o mpv leva um tempo para criar o socket
+PRONTO_LIMITE_S = 40  # o yt-dlp pode demorar; passou disso, desiste
+DERIVA_S = 3          # diferença de posição entre Zen e espelho que dispara um pulo de sincronia
+PLAYER = "org.mpris.MediaPlayer2.Player"
+
+
+def log(*a):
+    print(*a, flush=True)
+
+
+def norm(titulo):
+    titulo = re.sub(r"\s+[—-]\s+Zen Browser$", "", str(titulo))
+    return re.sub(r"^\(\d+\)\s*", "", titulo).strip().casefold()
+
+
+def limpar(url):
+    """Sem o ponto salvo (&t=) e sem lista, para o mpv tocar só este vídeo e começar onde mandarmos."""
+    u = urllib.parse.urlsplit(url)
+    q = [(k, v) for k, v in urllib.parse.parse_qsl(u.query) if k not in ("t", "list", "index", "pp", "start_radio")]
+    return urllib.parse.urlunsplit(u._replace(query=urllib.parse.urlencode(q)))
+
+
+def ipc(n, *comando):
+    s = socket.socket(socket.AF_UNIX)
+    s.settimeout(0.6)
+    try:
+        s.connect(f"{SOCKETS}/{n}.sock")
+        s.sendall((json.dumps({"command": list(comando), "request_id": 7}) + "\n").encode())
+        buf = b""
+        while True:
+            buf += s.recv(65536)
+            for linha in buf.split(b"\n"):
+                try:
+                    r = json.loads(linha)
+                except ValueError:
+                    continue
+                if r.get("request_id") == 7:
+                    return r
+    except OSError:
+        return None
+    finally:
+        s.close()
+
+
+def travar_som(zen_toca):
+    if zen_toca:
+        open(ZEN_TOCA, "w").close()
+    elif os.path.exists(ZEN_TOCA):
+        os.remove(ZEN_TOCA)
+
+
+class Estado:
+    zen = None       # janelas do Zen avisadas pelo KWin: [{"c": título, "v": visível}]; None = ainda não avisou
+    espelho = None   # {"n", "url", "titulo", "desde", "pronto", "som" (o som está no espelho), "ausente"}
+    ignorar = None   # URL cujo espelho o usuário fechou: não reabre até outro vídeo
+
+
+E = Estado()
+DBusGMainLoop(set_as_default=True)
+bus = dbus.SessionBus()
+
+
+class Vigia(dbus.service.Object):
+    @dbus.service.method("org.parede.Vigia", in_signature="s")
+    def Zen(self, janelas):
+        E.zen = json.loads(janelas)
+
+
+def jogador():
+    """O player do Zen: o que está tocando, senão o primeiro."""
+    achados = []
+    for nome in bus.list_names():
+        if not str(nome).startswith(PREFIXO):
+            continue
+        try:
+            obj = bus.get_object(nome, "/org/mpris/MediaPlayer2")
+            props = dbus.Interface(obj, "org.freedesktop.DBus.Properties")
+            meta = props.Get(PLAYER, "Metadata")
+            achados.append({
+                "player": dbus.Interface(obj, PLAYER), "status": str(props.Get(PLAYER, "PlaybackStatus")),
+                "titulo": str(meta.get("xesam:title", "")), "url": str(meta.get("xesam:url", "")),
+                "trackid": meta.get("mpris:trackid"), "pos": int(props.Get(PLAYER, "Position")) / 1e6,
+            })
+        except dbus.DBusException:
+            continue
+    return next((p for p in achados if p["status"] == "Playing"), achados[0] if achados else None)
+
+
+def visivel(titulo):
+    t = norm(titulo)
+    return bool(t) and any(j["v"] and t in norm(j["c"]) for j in E.zen)
+
+
+def abrir(p):
+    travar_som(True)  # antes de abrir: o foco da janela nova não pode destravar o espelho (nasce mudo)
+    saida = subprocess.run([PAREDE, "--pausado", "--imprimir-n", f"--start={p['pos']:.1f}", limpar(p["url"])],
+                           capture_output=True, text=True, timeout=20)
+    linhas = saida.stdout.split()
+    if saida.returncode or not linhas:
+        log("falhou ao abrir o espelho:", saida.stderr.strip())
+        travar_som(False)
+        E.ignorar = p["url"]
+        return
+    E.espelho = {"n": linhas[-1], "url": limpar(p["url"]), "titulo": p["titulo"], "desde": time.time(),
+                 "pronto": False, "som": False, "ausente": 0}
+    log(f"espelhando (parede-{linhas[-1]}): {p['titulo']} @ {p['pos']:.0f}s")
+
+
+def fechar_espelho(motivo, ignorar=False):
+    m = E.espelho
+    ipc(m["n"], "quit")
+    if ignorar:
+        E.ignorar = m["url"]
+    E.espelho = None
+    travar_som(False)
+    log("espelho encerrado:", motivo)
+
+
+def vigiar_espelho(p):
+    m = E.espelho
+    idade = time.time() - m["desde"]
+    if ipc(m["n"], "get_property", "pause") is None:
+        if idade > ABERTURA_S:
+            E.ignorar, E.espelho = m["url"], None
+            travar_som(False)
+            log("a janela do espelho foi fechada; não reabro este vídeo")
+        return
+    if limpar(p["url"]) != m["url"]:
+        fechar_espelho("o Zen passou para outro vídeo")
+        return
+    visto = visivel(p["titulo"])
+    if not m["pronto"]:
+        r = ipc(m["n"], "get_property", "duration")
+        if r and r.get("data"):
+            ipc(m["n"], "set_property", "time-pos", p["pos"])
+            ipc(m["n"], "set_property", "pause", p["status"] != "Playing")
+            m["pronto"] = True
+            log("espelho no ar")
+        elif idade > PRONTO_LIMITE_S:
+            fechar_espelho("o mpv não carregou a tempo", ignorar=True)
+        return
+    if visto:
+        m["ausente"] = 0
+        if m["som"]:  # voltou ao vídeo: o Zen retoma de onde o espelho parou e o espelho silencia
+            t = (ipc(m["n"], "get_property", "time-pos") or {}).get("data")
+            if t is not None and p["trackid"] is not None:
+                p["player"].SetPosition(dbus.ObjectPath(p["trackid"]), dbus.Int64(int(t * 1e6)))
+            p["player"].Play()
+            ipc(m["n"], "set_property", "mute", True)
+            travar_som(True)
+            m["som"] = False
+            log("de volta ao Zen")
+            return
+        # o espelho acompanha o Zen: pausa, retomada e pulos
+        pausado = (ipc(m["n"], "get_property", "pause") or {}).get("data")
+        if (p["status"] != "Playing") != pausado:
+            ipc(m["n"], "set_property", "pause", p["status"] != "Playing")
+        if p["status"] == "Playing":
+            t = (ipc(m["n"], "get_property", "time-pos") or {}).get("data")
+            if t is not None and abs(t - p["pos"]) > DERIVA_S:
+                ipc(m["n"], "set_property", "time-pos", p["pos"])
+    elif not m["som"] and p["status"] == "Playing":
+        m["ausente"] += 1  # saiu do vídeo e ele segue tocando: o som vai para o espelho
+        if m["ausente"] >= AUSENTE_TICKS:
+            travar_som(False)
+            subprocess.run([PAREDE, "som", f"parede-{m['n']}"])
+            p["player"].Pause()
+            m["som"] = True
+            log("som no espelho; Zen pausado")
+
+
+def tick():
+    try:
+        if E.zen is None:
+            return True
+        p = jogador()
+        if not p:
+            return True
+        if E.ignorar and limpar(p["url"]) != E.ignorar:
+            E.ignorar = None
+        if E.espelho:
+            vigiar_espelho(p)
+        elif (p["status"] == "Playing" and urllib.parse.urlsplit(p["url"]).hostname in SITES
+              and limpar(p["url"]) != E.ignorar and visivel(p["titulo"])):
+            abrir(p)
+    except Exception as e:  # o vigia não pode cair por um tick ruim
+        log("erro no tick:", repr(e))
+    return True
+
+
+if __name__ == "__main__":
+    os.makedirs(SOCKETS, exist_ok=True)
+    travar_som(False)
+    BUSNAME = dbus.service.BusName(NOME, bus)
+    Vigia(bus, "/org/parede/Vigia")
+    GLib.timeout_add(1000, tick)
+    log("vigia da parede no ar")
+    GLib.MainLoop().run()

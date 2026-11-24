@@ -1,0 +1,13 @@
+{
+    "KPlugin": {
+        "Id": "parede",
+        "Name": "Parede de vídeos",
+        "Description": "Grade de janelas mpv (~/.local/bin/parede) no monitor vertical, com o som seguindo o foco",
+        "Version": "1.0",
+        "License": "MIT",
+        "EnabledByDefault": true
+    },
+    "X-Plasma-API": "javascript",
+    "X-Plasma-API-Minimum-Version": "6.0",
+    "KPackageStructure": "KWin/Script"
+}

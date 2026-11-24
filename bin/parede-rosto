@@ -1,0 +1,331 @@
+#!/usr/bin/env python3
+"""Analisa o quadro capturado e grava as SEÇÕES do conteúdo em ~/.local/state/parede/rosto.json.
+
+O visualizador (replicas.qml) salva miniaturas do quadro em $XDG_RUNTIME_DIR/parede/ (memória, não disco):
+  quadro.jpg         480 px, ~2,5 vezes por segundo: rostos (YuNet, do OpenCV) e bordas da câmera
+  quadro-grande.jpg  960 px, a cada ~3 s: texto (tesseract)
+Tudo em frações da janela capturada (0..1); o visualizador converte para o vídeo e deriva as lentes.
+
+  rosto  o rosto principal (+ olhos, nariz, cantos da boca). Rostos são RASTREADOS: o da câmera do streamer fica
+         parado por minutos e vira o principal; um personagem do jogo aparece e se mexe, então não toma o lugar.
+  cam    retângulo da câmera quando o rosto principal é pequeno (câmera num canto do jogo); null se ele ocupa o quadro.
+         Bordas acumuladas ao longo do tempo: a borda de uma câmera sobreposta fica sempre no mesmo lugar, as do jogo não.
+  acao   retângulo onde há MOVIMENTO no jogo (diferença entre quadros, sem a câmera nem o texto); null se parado
+  texto  até 3 blocos de texto (legenda, slide, terminal). A faixa de baixo, onde moram as legendas, é lida a cada
+         ~1 s; o quadro todo a cada ~4 s. Um bloco sumido fica por 4 s (legenda pisca entre uma fala e outra).
+Não toca no PipeWire: dividir a conexão com o visualizador derrubava a imagem.
+"""
+import json
+import os
+import re
+import subprocess
+import time
+
+import cv2
+import numpy as np
+
+cv2.setNumThreads(1)  # o OpenCV abre um thread por núcleo para cada análise: caro para poucos quadros por segundo
+MODELO = os.path.expanduser("~/.local/share/parede/yunet.onnx")
+PASTA = os.path.join(os.environ.get("XDG_RUNTIME_DIR", f"/run/user/{os.getuid()}"), "parede")
+QUADRO, GRANDE, FAIXA = (os.path.join(PASTA, n) for n in ("quadro.jpg", "quadro-grande.jpg", "faixa.png"))
+SAIDA = os.path.expanduser("~/.local/state/parede/rosto.json")
+SUAVIZA = 0.4          # peso da leitura nova na posição de um rosto
+ROSTO_PEQUENO = 0.22   # rosto mais estreito que isto (fração da largura do quadro) = câmera num canto
+TRILHA_SOME_S = 4.0    # uma trilha sem detecção por tanto tempo morre
+BORDAS_MINIMAS = 12    # quadros de bordas acumulados (~5 s) antes de confiar nelas para achar a câmera
+TROCA_S = 8.0          # outra trilha só toma o lugar da principal se for mais velha que ela por tanto
+TEXTO_FAIXA_S, TEXTO_TUDO_S, TEXTO_SEGURA_S = 1.0, 4.0, 4.0
+FAIXA_BAIXO = 0.62     # a legenda mora do 62% de altura para baixo
+
+detector = None  # criado em main(): importar este arquivo (nos testes) não exige o modelo
+E = {"n_bordas": 0, "tam": None, "mtime": 0.0, "gmtime": 0.0, "trilhas": [], "principal": None, "ax": None, "ay": None, "cam": None,
+     "cantos": {}, "prev": None, "mov": None, "acao": None, "acao_ult": 0.0, "texto": [], "faixa_em": 0.0, "tudo_em": 0.0, "gravado": None, "gravou_em": 0.0}
+
+
+def gravar(dados):
+    texto = json.dumps(dados)
+    if texto == E["gravado"] and time.time() - E["gravou_em"] < 1:
+        return
+    tmp = SAIDA + ".tmp"
+    with open(tmp, "w") as f:
+        f.write(texto)
+    os.replace(tmp, SAIDA)
+    E["gravado"], E["gravou_em"] = texto, time.time()
+
+
+# ---------- rostos rastreados ----------
+def atualizar_trilhas(vetores, agora):
+    """vetores: rostos detectados neste quadro (x y w h + 5 pontos, frações). Casa cada um com a trilha mais próxima."""
+    for v in vetores:
+        cx, cy = v[0] + v[2] / 2, v[1] + v[3] / 2
+        melhor, dist = None, 1e9
+        for t in E["trilhas"]:
+            d = np.hypot((cx - t["cx"]) / max(t["v"][2], 0.03), (cy - t["cy"]) / max(t["v"][3], 0.03))
+            if d < dist:
+                melhor, dist = t, d
+        if melhor is not None and dist < 1.2:  # moveu menos que ~1 rosto: é a mesma pessoa
+            melhor["v"] = melhor["v"] * (1 - SUAVIZA) + v * SUAVIZA
+            ncx, ncy = melhor["v"][0] + melhor["v"][2] / 2, melhor["v"][1] + melhor["v"][3] / 2
+            melhor["mov"] = 0.9 * melhor["mov"] + 0.1 * float(np.hypot(ncx - melhor["cx"], ncy - melhor["cy"]))  # câmera parada, personagem anda
+            melhor["cx"], melhor["cy"] = ncx, ncy
+            melhor["ult"], melhor["acertos"] = agora, melhor["acertos"] + 1
+        else:
+            E["trilhas"].append({"v": v.copy(), "cx": cx, "cy": cy, "t0": agora, "ult": agora, "acertos": 1, "mov": 0.0})
+    E["trilhas"] = [t for t in E["trilhas"] if agora - t["ult"] < TRILHA_SOME_S]
+    # a principal: a mais antiga e constante; só troca se a atual sumiu ou se outra é bem mais velha
+    vivas = [t for t in E["trilhas"] if agora - t["ult"] < 1.5 and t["ult"] - t["t0"] >= 2.0]  # só quem já provou ficar uns 2 s
+    idade = lambda t: (t["ult"] - t["t0"]) * min(1.0, t["acertos"] / max((t["ult"] - t["t0"]) * 2.0, 1.0)) / (1 + 60 * t["mov"])
+    atual = E["principal"] if any(t is E["principal"] for t in E["trilhas"]) else None  # `in` compara dicts com arrays do numpy: ambíguo
+    if vivas:
+        melhor = max(vivas, key=idade)
+        if atual is None or idade(melhor) > idade(atual) + TROCA_S:  # `atual` é None só quando a trilha morreu (TRILHA_SOME_S sem rosto)
+            E["principal"] = melhor
+    elif atual is None:
+        E["principal"] = None
+
+
+# ---------- câmera ----------
+def acumular_bordas(cinza):
+    """Média móvel das bordas (|Sobel|): a borda de um overlay fica sempre no mesmo lugar e forte; a do jogo some."""
+    gx = np.abs(cv2.Sobel(cinza, cv2.CV_32F, 1, 0, ksize=3))
+    gy = np.abs(cv2.Sobel(cinza, cv2.CV_32F, 0, 1, ksize=3))
+    E["ax"] = gx if E["ax"] is None else E["ax"] * 0.94 + gx * 0.06
+    E["ay"] = gy if E["ay"] is None else E["ay"] * 0.94 + gy * 0.06
+    E["n_bordas"] += 1
+
+
+def achar_camera(x, y, w, h, W, H):
+    """Retângulo da câmera (px) em volta do rosto principal, pelas bordas que se repetem no tempo (E["ax"], E["ay"]):
+    cada lado vai para o pico mais forte e mais próximo da faixa onde a borda de uma câmera costuma estar."""
+    pc = cv2.GaussianBlur(E["ax"][int(max(y - 0.2 * h, 0)):int(min(y + 1.1 * h, H)), :].mean(axis=0).reshape(1, -1), (0, 0), 1.5)[0]
+    pr = cv2.GaussianBlur(E["ay"][:, int(max(x - 0.5 * w, 0)):int(min(x + 1.5 * w, W))].mean(axis=1).reshape(1, -1), (0, 0), 1.5)[0]
+
+    def lado(perfil, lo, hi, padrao):
+        lo, hi = int(max(lo, 1)), int(min(hi, len(perfil) - 2))
+        if hi <= lo or E["n_bordas"] < BORDAS_MINIMAS:  # nos primeiros segundos uma moldura estática do jogo parece borda de câmera
+            return padrao
+        trecho = perfil[lo:hi]
+        pico = lo + int(np.argmax(trecho))
+        return pico if perfil[pico] > 1.6 * max(float(perfil.mean()), 1e-3) else padrao
+
+    cx = x + w / 2
+    l = lado(pc, x - 3.0 * w, x - 0.35 * w, cx - 1.5 * w)
+    r = lado(pc, x + 1.35 * w, x + 4.0 * w, cx + 1.5 * w)
+    t = lado(pr, y - 1.3 * h, y - 0.05 * h, y - 0.3 * h)
+    b = lado(pr, y + 1.05 * h, y + 3.2 * h, y + 1.8 * h)
+    # uma câmera tem de 2,2 a 4,4 larguras de rosto de largura e de 1,5 a 3,6 alturas de rosto de altura; fora disso a borda
+    # achada é do jogo, e vale o palpite
+    if not (2.2 * w <= r - l <= 4.4 * w):
+        l, r = cx - 1.5 * w, cx + 1.5 * w
+    if not (1.5 * h <= b - t <= 3.6 * h):
+        t, b = y - 0.3 * h, y + 1.8 * h
+    # borda do quadro: a câmera encostada nela cola
+    if l < 0.04 * W: l = 0
+    if t < 0.04 * H: t = 0
+    if r > 0.96 * W: r = W
+    if b > 0.96 * H: b = H
+    l, t, r, b = max(l, 0), max(t, 0), min(r, W), min(b, H)
+    prop = (r - l) / max(b - t, 1)  # câmeras são 4:3 a 16:9: fora disso um dos lados errou, e a altura é o mais fraco
+    if prop > 2.1: b = min(t + (r - l) / 1.6, H)
+    elif prop < 1.15: b = max(t + (r - l) / 1.33, t + 1)
+    return l, t, r, b
+
+
+# ---------- ação (movimento) ----------
+def regiao_de_acao(cinza, agora):
+    """Onde o conteúdo se mexe: diferença entre quadros (memória curta), sem a câmera (o rosto sempre se mexe) nem o
+    texto (a legenda troca). Caixa pelos percentis 5-95 dos pontos ativos, suavizada; some se parado por 3 s."""
+    H0, W0 = cinza.shape
+    peq = cv2.GaussianBlur(cv2.resize(cinza, (160, max(round(H0 * 160 / W0), 1)), interpolation=cv2.INTER_AREA), (5, 5), 0)
+    ant, E["prev"] = E["prev"], peq
+    if ant is None or ant.shape != peq.shape:
+        E["mov"] = None
+        return
+    d = cv2.absdiff(peq, ant).astype(np.float32)
+    E["mov"] = d if E["mov"] is None else E["mov"] * 0.5 + d * 0.5
+    m = E["mov"]
+    h, w = m.shape
+    mascara = m > max(5.0, 2.5 * float(np.median(m)))
+
+    def apagar(x, y, ww, hh):
+        mascara[max(int(y * h), 0):int((y + hh) * h) + 1, max(int(x * w), 0):int((x + ww) * w) + 1] = False
+
+    if E["cam"] is not None:
+        apagar(*E["cam"])
+    for b in E["texto"]:
+        apagar(b["x"], b["y"], b["w"], b["h"])
+    ys, xs = np.nonzero(mascara)
+    if len(xs) >= 0.008 * mascara.size:
+        x0, x1 = np.percentile(xs, [5, 95]) / w
+        y0, y1 = np.percentile(ys, [5, 95]) / h
+        novo = np.array([x0, y0, max(x1 - x0, 0.05), max(y1 - y0, 0.05)])
+        E["acao"] = novo if E["acao"] is None else E["acao"] * 0.75 + novo * 0.25
+        E["acao_ult"] = agora
+    elif agora - E["acao_ult"] > 3.0:
+        E["acao"] = None
+
+
+# ---------- cantos vazios ----------
+CANTOS = {"l1": (0.72, 0.0, 0.28, 0.28), "l2": (0.0, 0.72, 0.28, 0.28), "l3": (0.72, 0.72, 0.28, 0.28)}  # as lentes de canto padrão
+
+
+def atualizar_cantos(cinza):
+    """Desvio-padrão (suavizado) do cinza de cada canto: canto liso e escuro não tem HUD, a lente dele seria um bloco preto."""
+    H, W = cinza.shape
+    for nome, (x, y, w, h) in CANTOS.items():
+        sd = float(cinza[int(y * H):int((y + h) * H), int(x * W):int((x + w) * W)].std())
+        E["cantos"][nome] = sd if nome not in E["cantos"] else E["cantos"][nome] * 0.9 + sd * 0.1
+
+
+# ---------- texto ----------
+def blocos_de_texto(palavras, W, H):
+    """Palavras -> linhas -> blocos (px). Mescla generosa: uma legenda de duas linhas, ou partida pela largura, é um bloco."""
+    palavras = sorted(palavras, key=lambda p: p[0])  # da esquerda para a direita: ordenar pela altura do centro partia a linha
+    linhas = []
+    for x, y, w, h, conf, n in palavras:
+        for L in linhas:
+            sobra = min(L[3], y + h) - max(L[1], y)
+            if sobra > 0.5 * min(L[3] - L[1], h) and x - L[2] < 3.0 * max(L[3] - L[1], h) and x > L[0] - 5:
+                L[0], L[1], L[2], L[3] = min(L[0], x), min(L[1], y), max(L[2], x + w), max(L[3], y + h)
+                L[4] += n
+                break
+        else:
+            linhas.append([x, y, x + w, y + h, n])
+    blocos = []
+    for L in sorted(linhas, key=lambda L: L[1]):
+        h_l = L[3] - L[1]
+        for B in blocos:
+            if L[1] - B[3] < 1.6 * h_l and min(B[2], L[2]) - max(B[0], L[0]) > 0:
+                B[0], B[1], B[2], B[3] = min(B[0], L[0]), min(B[1], L[1]), max(B[2], L[2]), max(B[3], L[3])
+                B[4] += L[4]
+                break
+        else:
+            blocos.append(list(L))
+    return [{"x": B[0] / W, "y": B[1] / H, "w": (B[2] - B[0]) / W, "h": (B[3] - B[1]) / H, "chars": B[4]} for B in blocos if B[4] >= 8]
+
+
+def tesseract(caminho):
+    try:
+        return subprocess.run(["tesseract", caminho, "stdout", "--psm", "11", "-l", "por", "tsv"],
+                              capture_output=True, text=True, timeout=8).stdout
+    except (subprocess.TimeoutExpired, FileNotFoundError):
+        return ""
+
+
+def ler_texto(img, y0, y1):
+    """Lê a faixa y0..y1 (frações da altura) de `img` e devolve blocos como frações do quadro todo."""
+    H, W = img.shape[:2]
+    a, b = int(y0 * H), int(y1 * H)
+    cv2.imwrite(FAIXA, img[a:b])
+    palavras = []
+    for linha in tesseract(FAIXA).splitlines()[1:]:
+        c = linha.split("\t")
+        if len(c) < 12:
+            continue
+        txt, conf = c[11].strip(), float(c[10])
+        if conf < 70 or len(re.sub(r"\W", "", txt)) < 2:  # textura escura do jogo vira "palavra" de confiança baixa
+            continue
+        x, y, w, h = (int(v) for v in c[6:10])
+        if h < 0.012 * H or h > 0.25 * H:
+            continue
+        palavras.append((x, y + a, w, h, conf, len(txt)))
+    return blocos_de_texto(palavras, W, H) if palavras else []
+
+
+def juntar_texto(novos, y0, y1, agora):
+    """Os blocos lidos em y0..y1 substituem os de lá; um bloco que sumiu fica TEXTO_SEGURA_S (legenda pisca)."""
+    mantidos = []
+    for b in E["texto"]:
+        cy = b["y"] + b["h"] / 2
+        dentro = y0 <= cy <= y1
+        if not dentro:
+            mantidos.append(b)
+        elif not any(_sobrepoe(b, n) for n in novos) and agora - b["ult"] < TEXTO_SEGURA_S:
+            mantidos.append(b)
+    for n in novos:
+        ant = next((b for b in E["texto"] if _sobrepoe(b, n)), None)
+        if ant is not None:  # mesma legenda: suaviza a caixa para a lente não tremer
+            for k in ("x", "y", "w", "h"):
+                n[k] = ant[k] * 0.4 + n[k] * 0.6
+        n["ult"] = agora
+        mantidos = [b for b in mantidos if not _sobrepoe(b, n)] + [n]
+    E["texto"] = mantidos
+
+
+def _sobrepoe(a, b):
+    ix = min(a["x"] + a["w"], b["x"] + b["w"]) - max(a["x"], b["x"])
+    iy = min(a["y"] + a["h"], b["y"] + b["h"]) - max(a["y"], b["y"])
+    return ix > 0 and iy > 0 and ix * iy > 0.25 * min(a["w"] * a["h"], b["w"] * b["h"])
+
+
+def main():
+    global detector
+    detector = cv2.FaceDetectorYN.create(MODELO, "", (320, 180), score_threshold=0.6, nms_threshold=0.3, top_k=8)
+    print("analisando", PASTA, flush=True)
+    while True:
+        time.sleep(0.2)
+        agora = time.time()
+        try:
+            m = os.stat(QUADRO).st_mtime
+        except FileNotFoundError:
+            continue
+        if m != E["mtime"]:
+            E["mtime"] = m
+            grande = cv2.imread(QUADRO)  # 480 px: a câmera precisa de borda nítida; o rosto é detectado numa cópia de 320
+            if grande is not None:
+                img = cv2.resize(grande, (320, round(grande.shape[0] * 320 / grande.shape[1])), interpolation=cv2.INTER_AREA)
+                h, w = img.shape[:2]
+                if E["tam"] != (w, h):
+                    detector.setInputSize((w, h))
+                    E["tam"] = (w, h)
+                    E["ax"] = E["ay"] = None
+                E["n_bordas"] = 0
+                cinza = cv2.cvtColor(grande, cv2.COLOR_BGR2GRAY)
+                acumular_bordas(cinza)
+                try:
+                    _, rostos = detector.detect(img)
+                except cv2.error as e:
+                    print("falha do detector:", e, flush=True)
+                    rostos = None
+                atualizar_trilhas([np.array(r[:14], dtype=float) / np.array([w, h] * 7) for r in rostos] if rostos is not None else [], agora)
+                p = E["principal"]
+                if p is not None and agora - p["ult"] < 1.5 and p["v"][2] < ROSTO_PEQUENO:
+                    H2, W2 = cinza.shape
+                    l, t, r, b = achar_camera(p["v"][0] * W2, p["v"][1] * H2, p["v"][2] * W2, p["v"][3] * H2, W2, H2)
+                    cam = np.array([l / W2, t / H2, (r - l) / W2, (b - t) / H2])
+                    E["cam"] = cam if E["cam"] is None else E["cam"] * 0.8 + cam * 0.2
+                elif p is None or p["v"][2] >= ROSTO_PEQUENO:
+                    E["cam"] = None
+                regiao_de_acao(cinza, agora)
+                atualizar_cantos(cinza)
+        # texto: a faixa das legendas com frequência, o quadro todo de vez em quando
+        try:
+            gm = os.stat(GRANDE).st_mtime
+        except FileNotFoundError:
+            gm = 0
+        if gm != E["gmtime"] and (agora - E["faixa_em"] > TEXTO_FAIXA_S or agora - E["tudo_em"] > TEXTO_TUDO_S):
+            E["gmtime"] = gm
+            g = cv2.imread(GRANDE)
+            if g is not None:
+                if agora - E["tudo_em"] > TEXTO_TUDO_S:
+                    E["tudo_em"] = E["faixa_em"] = agora
+                    juntar_texto(ler_texto(g, 0.0, 1.0), 0.0, 1.0, agora)
+                else:
+                    E["faixa_em"] = agora
+                    juntar_texto(ler_texto(g, FAIXA_BAIXO, 1.0), FAIXA_BAIXO, 1.0, agora)
+        p = E["principal"]
+        rosto = None
+        if p is not None and agora - p["ult"] < 3.0:
+            v = p["v"]
+            rosto = {"x": v[0], "y": v[1], "w": v[2], "h": v[3], "re": [v[4], v[5]], "le": [v[6], v[7]],
+                     "n": [v[8], v[9]], "rm": [v[10], v[11]], "lm": [v[12], v[13]]}
+        c = E["cam"]
+        gravar({"ok": rosto is not None, "t": round(agora, 2), **(rosto or {}),
+                "cam": None if c is None or rosto is None else {"x": c[0], "y": c[1], "w": c[2], "h": c[3]},
+                "vazios": [n for n, sd in E["cantos"].items() if sd < 7.0],
+                "acao": None if E["acao"] is None else {"x": E["acao"][0], "y": E["acao"][1], "w": E["acao"][2], "h": E["acao"][3]},
+                "texto": [{k: b[k] for k in ("x", "y", "w", "h", "chars")} for b in sorted(E["texto"], key=lambda b: -b["chars"])[:3]]})
+
+
+if __name__ == "__main__":
+    main()

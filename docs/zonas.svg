@@ -1,0 +1,42 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="760" height="700" viewBox="0 0 760 700" font-family="sans-serif">
+  <rect width="760" height="700" fill="#0f1115"/>
+  <text x="30" y="38" fill="#e6e6e6" font-size="20" font-weight="bold">O monitor vertical, por altura</text>
+  <text x="30" y="60" fill="#8a8f98" font-size="13">a importância da informação cai conforme se sobe: o topo exige levantar o pescoço</text>
+  <!-- monitor 1080x2560 em escala: 250 x 592 -->
+  <rect x="40" y="84" width="250" height="592" rx="6" fill="#161a20" stroke="#3a4150" stroke-width="2"/>
+  <rect x="42" y="86" width="246" height="144" fill="#1d2433"/>
+  <rect x="42" y="230" width="246" height="89" fill="#1f2d3a"/>
+  <rect x="42" y="319" width="246" height="130" fill="#243b36"/>
+  <rect x="42" y="449" width="246" height="225" fill="#3a3a22"/>
+  <!-- conteúdo de exemplo (layout "assistir" do perfil jogo/streamer) -->
+  <g fill="#ffffff" fill-opacity="0.16">
+    <rect x="46" y="90" width="46" height="136"/><rect x="95" y="90" width="46" height="136"/><rect x="144" y="90" width="46" height="136"/>
+    <rect x="193" y="90" width="46" height="136"/><rect x="242" y="90" width="42" height="136"/>
+  </g>
+  <rect x="46" y="234" width="238" height="81" fill="#ffffff" fill-opacity="0.22"/>
+  <text x="165" y="280" fill="#fff" font-size="13" text-anchor="middle">câmera (a seção inteira)</text>
+  <rect x="46" y="323" width="238" height="122" fill="#ffffff" fill-opacity="0.14"/>
+  <text x="165" y="388" fill="#fff" font-size="13" text-anchor="middle">panorama (o quadro inteiro)</text>
+  <rect x="46" y="453" width="238" height="150" fill="#ffffff" fill-opacity="0.14"/>
+  <text x="165" y="534" fill="#fff" font-size="13" text-anchor="middle">ação (onde há movimento)</text>
+  <rect x="46" y="607" width="238" height="63" fill="#ffffff" fill-opacity="0.22"/>
+  <text x="165" y="644" fill="#fff" font-size="13" text-anchor="middle">legenda (altura pelo formato do texto)</text>
+  <!-- legenda das zonas -->
+  <g font-size="14" fill="#e6e6e6">
+    <line x1="296" y1="86" x2="330" y2="86" stroke="#3a4150"/><text x="340" y="158" font-weight="bold">0–25%  pescoço</text>
+    <text x="340" y="178" fill="#8a8f98" font-size="13">ambiente: fatias do quadro, escurecidas.</text>
+    <text x="340" y="196" fill="#8a8f98" font-size="13">Nada que exija ler.</text>
+    <text x="340" y="262" font-weight="bold">25–40%  apoio</text>
+    <text x="340" y="282" fill="#8a8f98" font-size="13">lentes de relance: câmera, cantos, HUD.</text>
+    <text x="340" y="372" font-weight="bold">40–62%  visão geral</text>
+    <text x="340" y="392" fill="#8a8f98" font-size="13">o panorama, sempre inteiro e rígido.</text>
+    <text x="340" y="520" font-weight="bold">62–100%  ponto doce</text>
+    <text x="340" y="540" fill="#8a8f98" font-size="13">as lentes que se consomem: ação e texto.</text>
+    <text x="340" y="558" fill="#8a8f98" font-size="13">É onde o olhar descansa.</text>
+  </g>
+  <g font-size="13" fill="#8a8f98">
+    <text x="340" y="610" fill="#e6e6e6" font-weight="bold" font-size="14">Mapa espacial</text>
+    <text x="340" y="630">o que vem da esquerda do vídeo aparece à esquerda;</text>
+    <text x="340" y="648">o que vem de cima aparece acima.</text>
+  </g>
+</svg>
