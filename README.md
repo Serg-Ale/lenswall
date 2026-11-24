@@ -37,7 +37,11 @@ Regras dos layouts: o **panorama** é rígido (altura exata do vídeo, nunca est
 têm a altura do formato da lente, então preenchem a largura e ficam centradas; uma lente que mostra o mesmo que outra
 (mais de 55% de uma dentro da outra) ou que não tem o que mostrar (texto sem texto, canto liso e escuro) sai.
 
-## Teclas (no visualizador)
+## Painel e teclas (no visualizador)
+
+Passe o mouse na borda **de cima** do monitor vertical (a faixa de menor valor da parede) e abre um painel: perfis,
+miniaturas do desenho real de cada layout e os modos como botões liga/desliga, cada um com a sua tecla. `M` fixa o
+painel, `Esc` fecha (sem painel, fecha o visualizador). Pela linha de comando: `parede replicas painel true|false`.
 
 | Tecla | Ação |
 |---|---|

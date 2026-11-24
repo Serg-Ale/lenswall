@@ -7,7 +7,7 @@
 // Mapa espacial: o que vem da esquerda do quadro aparece à esquerda, o que vem de cima aparece acima.
 // Perfis (P): cada tipo de vídeo traz as próprias lentes e os 3 primeiros layouts; paredão e lupa valem para todos.
 // Lentes marcáveis: E abre o editor; arraste um retângulo e aperte o número da lente (V marca a área do vídeo).
-// Teclas: 1-5 layouts · Tab próximo · P perfil · Z lentes ⇄ paredão · Espaço cru · L rótulos · E lentes · Esc.
+// Painel: mouse no topo ou M (botões, miniaturas dos layouts, modos). Teclas: M painel · 1-5 layouts · Tab próximo · P perfil · Z lentes ⇄ paredão · Espaço cru · L rótulos · E lentes · Esc.
 // Lançado pelo parede-captura, que grava o nó PipeWire e o fd em ~/.local/state/parede/captura.json.
 import QtQuick
 import QtQuick.Effects
@@ -360,11 +360,14 @@ Window {
         return {src: cobrir(w, h, z, foco_x, foco_y), rotulo: z + "× no ponto do mouse"};
     }
 
-    readonly property var celulas: {
+    readonly property var celulas: cru
+        ? [{x: gap / 2, y: gap / 2, w: width - gap, h: height - gap, sx: area.sx, sy: area.sy, sw: area.sw, sh: area.sh, fit: 1, vivo: true, rotulo: "", dim: 1}]
+        : montar(layoutAtual)
+
+    // as células do layout idx na tela inteira (o painel desenha as miniaturas com a mesma conta)
+    function montar(idx) {
         var W = width, H = height, g = gap, out = [], i, j;
-        if (cru)
-            return [{x: g / 2, y: g / 2, w: W - g, h: H - g, sx: area.sx, sy: area.sy, sw: area.sw, sh: area.sh, fit: 1, vivo: true, rotulo: "", dim: 1}];
-        var bandas = layouts[layoutAtual].bandas, todos = [];
+        var bandas = layouts[idx].bandas, todos = [];
         bandas.forEach(function (b) { if (b.c) b.c.forEach(function (t) { todos.push(t); }); });
         var fora = redundantes(todos), itens = [], rigida = 0, elastica = 0, nflex = 0;
         // 1ª passada: o que fica e quanto cada faixa pede (faixa sem lente, ou de texto sem texto, some).
@@ -411,6 +414,8 @@ Window {
         x.open("PUT", arquivoLentes);
         x.send(JSON.stringify(salvo));
     }
+
+    function irLayout(i) { layoutAtual = i; cru = false; }
 
     function copia() { return JSON.parse(JSON.stringify(salvo)); }
 
@@ -714,7 +719,7 @@ Window {
             text: (raiz.perfil === "auto" ? "auto → " : "") + raiz.perfilAtual.nome + "  ·  " + (raiz.cru ? "vídeo cru" : raiz.layouts[raiz.layoutAtual].nome)
                   + (raiz.pecas ? "" : "  ·  paredão: quadro inteiro em cada célula")
                   + (raiz.rosto && raiz.autoRosto ? "  ·  rosto auto" : "") + (raiz.autoTexto ? "  ·  texto auto" : "  ·  texto manual")
-                  + "\n1-5 layouts · Tab próximo · P perfil · Z lentes/paredão · Espaço cru · L rótulos · A rosto auto · T texto auto · E lentes · Esc fecha"
+                  + "\nmouse no topo ou M abre o painel (botões e teclas) · Esc fecha"
         }
     }
 
@@ -758,15 +763,188 @@ Window {
             ultimo = x.responseText;
             var c = JSON.parse(x.responseText);
             if (c.perfil !== undefined) raiz.trocarPerfil(c.perfil);
-            if (c.layout !== undefined) { raiz.layoutAtual = Math.min(c.layout, raiz.layouts.length - 1); raiz.cru = false; }
+            if (c.layout !== undefined) raiz.irLayout(Math.min(c.layout, raiz.layouts.length - 1));
             if (c.cru !== undefined) raiz.cru = c.cru;
             if (c.pecas !== undefined) raiz.pecas = c.pecas;
             if (c.editar !== undefined) raiz.editando = c.editar;
+            if (c.painel !== undefined) { painel.aberto = c.painel; painel.fixo = c.painel; }
             if (c.rotulos !== undefined) raiz.rotulosFixos = c.rotulos;
             if (c.auto !== undefined) raiz.autoRosto = c.auto;
             if (c.texto !== undefined) raiz.definirAutoTexto(c.texto);
             if (c.marcar !== undefined) raiz.marcar(c.marcar.slot, c.marcar);
             dica.mostrar();
+        }
+    }
+
+    // painel de controle: mouse no topo (a faixa de menor valor da parede) ou M; M deixa fixo, Esc fecha
+    component Botao: Rectangle {
+        id: bt
+        property string texto
+        property string sub: ""
+        property string tecla: ""
+        property bool ativo: false
+        signal clicado
+        implicitHeight: 62
+        radius: 12
+        color: ativo ? "#2f6df6" : (ma.containsMouse ? "#323744" : "#23262e")
+        border.color: ativo ? "#8fb2ff" : "#2e323c"
+        Behavior on color { ColorAnimation { duration: 120 } }
+        Column {
+            anchors { left: parent.left; leftMargin: 14; right: parent.right; rightMargin: 40; verticalCenter: parent.verticalCenter }
+            spacing: 1
+            Text { width: parent.width; elide: Text.ElideRight; text: bt.texto; color: "white"; font.pixelSize: 18; font.bold: bt.ativo }
+            Text { visible: bt.sub !== ""; width: parent.width; elide: Text.ElideRight; text: bt.sub; color: bt.ativo ? "#dbe6ff" : "#8b92a3"; font.pixelSize: 13 }
+        }
+        Rectangle {
+            visible: bt.tecla !== ""
+            anchors { right: parent.right; rightMargin: 10; top: parent.top; topMargin: 10 }
+            width: Math.max(24, kt.width + 12); height: 24; radius: 6
+            color: "#0f1115"; border.color: "#3a3f4b"
+            Text { id: kt; anchors.centerIn: parent; text: bt.tecla; color: "#c7cbd6"; font.pixelSize: 13; font.family: "monospace" }
+        }
+        MouseArea { id: ma; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: bt.clicado() }
+    }
+
+    MouseArea {  // faixa fina no topo que chama o painel
+        anchors { left: parent.left; right: parent.right; top: parent.top }
+        height: 18
+        z: 290
+        hoverEnabled: true
+        enabled: !raiz.editando && !painel.aberto
+        onEntered: painel.aberto = true
+    }
+
+    Rectangle {
+        id: painel
+        property bool aberto: false
+        property bool fixo: false
+        readonly property var nomesPerfil: ({auto: "auto", apresentador: "apresentador", jogo: "jogo", codigo: "código", filme: "filme"})
+        readonly property var teclasModo: ["Z", "Espaço", "A", "T", "L", "E"]
+        function fechar() { aberto = false; fixo = false; }
+        visible: y > -height
+        y: aberto && !raiz.editando ? 0 : -height
+        Behavior on y { NumberAnimation { duration: 180; easing.type: Easing.OutCubic } }
+        width: parent.width
+        height: conteudo.height + 36
+        z: 300
+        color: "#f2101216"
+        bottomLeftRadius: 20; bottomRightRadius: 20
+        border.color: "#2a2e38"
+
+        MouseArea {  // engole o mouse (a lupa embaixo não deve mexer) e cuida de fechar quando ele sai
+            id: sobre
+            anchors.fill: parent
+            hoverEnabled: true
+            onContainsMouseChanged: if (!containsMouse && !painel.fixo) esconder.restart(); else esconder.stop()
+        }
+        Timer { id: esconder; interval: 700; onTriggered: painel.aberto = false }
+
+        Column {
+            id: conteudo
+            x: 28; y: 18
+            width: parent.width - 56
+            spacing: 14
+
+            Row {
+                width: parent.width
+                Text {
+                    width: parent.width - fixar.width
+                    anchors.verticalCenter: parent.verticalCenter
+                    color: "#c7cbd6"; font.pixelSize: 15; elide: Text.ElideRight
+                    text: "<b>lenswall</b>  ·  perfil " + raiz.perfilAtual.nome + (raiz.perfil === "auto" ? " (auto)" : "")
+                          + "  ·  " + (raiz.cru ? "vídeo cru" : raiz.layouts[raiz.layoutAtual].nome)
+                }
+                Botao {
+                    id: fixar
+                    width: 150; implicitHeight: 34
+                    texto: painel.fixo ? "fixo" : "fixar"; tecla: "M"; ativo: painel.fixo
+                    onClicado: painel.fixo = !painel.fixo
+                }
+            }
+
+            Text { text: "PERFIL  (o tipo de vídeo decide as lentes)"; color: "#7d8496"; font.pixelSize: 12; font.letterSpacing: 1.5 }
+            Row {
+                spacing: 8
+                Repeater {
+                    model: raiz.ordemPerfis
+                    delegate: Botao {
+                        required property string modelData
+                        width: (conteudo.width - 32) / 5
+                        texto: painel.nomesPerfil[modelData]
+                        sub: modelData === "auto" ? "agora: " + painel.nomesPerfil[raiz.escolhaAuto] : ""
+                        tecla: modelData === "auto" ? "P" : ""
+                        ativo: raiz.perfil === modelData
+                        onClicado: raiz.trocarPerfil(modelData)
+                    }
+                }
+            }
+
+            Text { text: "LAYOUT  (cada miniatura é o desenho real das lentes)"; color: "#7d8496"; font.pixelSize: 12; font.letterSpacing: 1.5 }
+            Row {
+                spacing: 8
+                Repeater {
+                    model: painel.aberto ? raiz.layouts.map(function (l, i) { return {nome: l.nome, cs: raiz.montar(i)}; }) : []
+                    delegate: Rectangle {
+                        id: miniatura
+                        required property var modelData
+                        required property int index
+                        readonly property bool ativo: !raiz.cru && raiz.layoutAtual === index
+                        readonly property real esc: 0.075
+                        width: (conteudo.width - 32) / 5
+                        height: raiz.height * esc + 62
+                        radius: 12
+                        color: ativo ? "#1c2a4d" : (mm.containsMouse ? "#2a2e38" : "#1b1e25")
+                        border.color: ativo ? "#8fb2ff" : "#2e323c"
+                        border.width: ativo ? 2 : 1
+                        Rectangle {
+                            id: tela
+                            anchors { top: parent.top; topMargin: 10; horizontalCenter: parent.horizontalCenter }
+                            width: raiz.width * miniatura.esc; height: raiz.height * miniatura.esc
+                            color: "#07080a"; radius: 3
+                            Repeater {
+                                model: miniatura.modelData.cs
+                                delegate: Rectangle {
+                                    required property var modelData
+                                    visible: modelData.vivo
+                                    x: modelData.x * miniatura.esc; y: modelData.y * miniatura.esc
+                                    width: modelData.w * miniatura.esc; height: modelData.h * miniatura.esc
+                                    radius: 2
+                                    color: modelData.dim < 1 || modelData.rotulo.indexOf("ambiente") === 0 ? "#3b414f" : (modelData.fit === 1 ? "#5b7fd6" : "#7aa2f7")
+                                }
+                            }
+                        }
+                        Text {
+                            anchors { bottom: parent.bottom; bottomMargin: 8; horizontalCenter: parent.horizontalCenter }
+                            text: (miniatura.index + 1) + "  " + miniatura.modelData.nome
+                            color: miniatura.ativo ? "white" : "#aeb4c2"; font.pixelSize: 15; font.bold: miniatura.ativo
+                        }
+                        MouseArea { id: mm; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: raiz.irLayout(miniatura.index) }
+                    }
+                }
+            }
+
+            Text { text: "MODOS"; color: "#7d8496"; font.pixelSize: 12; font.letterSpacing: 1.5 }
+            Grid {
+                columns: 3; spacing: 8
+                readonly property real larg: (conteudo.width - 16) / 3
+                Botao { width: parent.larg; texto: "Paredão"; sub: "o quadro inteiro em cada célula"; tecla: "Z"; ativo: !raiz.pecas; onClicado: raiz.pecas = !raiz.pecas }
+                Botao { width: parent.larg; texto: "Vídeo cru"; sub: "inteiro, com fundo desfocado"; tecla: "Espaço"; ativo: raiz.cru; onClicado: raiz.cru = !raiz.cru }
+                Botao { width: parent.larg; texto: "Rosto auto"; sub: "lentes seguem o rosto"; tecla: "A"; ativo: raiz.autoRosto; onClicado: raiz.autoRosto = !raiz.autoRosto }
+                Botao { width: parent.larg; texto: "Texto auto"; sub: "legenda aparece sozinha"; tecla: "T"; ativo: raiz.autoTexto; onClicado: raiz.definirAutoTexto(!raiz.autoTexto) }
+                Botao { width: parent.larg; texto: "Rótulos"; sub: "nome de cada lente"; tecla: "L"; ativo: raiz.rotulosFixos; onClicado: raiz.rotulosFixos = !raiz.rotulosFixos }
+                Botao { width: parent.larg; texto: "Editar lentes"; sub: "arraste e marque"; tecla: "E"; ativo: false; onClicado: { raiz.editando = true; editor.sel = Qt.rect(0, 0, 0, 0); } }
+            }
+
+            Row {
+                spacing: 8
+                Text {
+                    width: conteudo.width - fechar.width - 8
+                    anchors.verticalCenter: parent.verticalCenter
+                    color: "#7d8496"; font.pixelSize: 13; wrapMode: Text.WordWrap
+                    text: "Tab próximo layout · 1-5 layout · P próximo perfil · M fixa o painel · Esc fecha o painel (e, sem ele, o visualizador)"
+                }
+                Botao { id: fechar; width: 150; implicitHeight: 34; texto: "Encerrar"; onClicado: Qt.quit() }
+            }
         }
     }
 
@@ -787,9 +965,10 @@ Window {
                 else if (!editor.modoVideo && numero >= 0 && numero < raiz.slotsAtuais.length && valido) raiz.marcar(raiz.slotsAtuais[numero], frac);
                 return;
             }
-            if (e.key === Qt.Key_Escape) { Qt.quit(); return; }
-            if (e.key >= Qt.Key_1 && e.key <= Qt.Key_5) { raiz.layoutAtual = e.key - Qt.Key_1; raiz.cru = false; }
-            else if (e.key === Qt.Key_Tab) { raiz.layoutAtual = (raiz.layoutAtual + 1) % raiz.layouts.length; raiz.cru = false; }
+            if (e.key === Qt.Key_Escape) { if (painel.aberto) painel.fechar(); else Qt.quit(); return; }
+            if (e.key >= Qt.Key_1 && e.key <= Qt.Key_5) raiz.irLayout(e.key - Qt.Key_1);
+            else if (e.key === Qt.Key_Tab) raiz.irLayout((raiz.layoutAtual + 1) % raiz.layouts.length);
+            else if (e.key === Qt.Key_M) { if (painel.fixo) painel.fechar(); else { painel.fixo = true; painel.aberto = true; } }
             else if (e.key === Qt.Key_P) raiz.trocarPerfil(raiz.ordemPerfis[(raiz.ordemPerfis.indexOf(raiz.perfil) + 1) % raiz.ordemPerfis.length]);
             else if (e.key === Qt.Key_Space) raiz.cru = !raiz.cru;
             else if (e.key === Qt.Key_Z) raiz.pecas = !raiz.pecas;

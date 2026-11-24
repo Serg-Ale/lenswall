@@ -34,7 +34,7 @@ case "${1:-}" in
             layout) printf '{"layout": %d, "t": %s}' "$(( ${3:?uso: parede replicas layout 1-5} - 1 ))" "$(date +%s%N)" > "$HOME/.local/state/parede/controle.json"; exit 0 ;;
             perfil)  # parede replicas perfil apresentador|jogo|codigo|filme
                 printf '{"perfil": "%s", "t": %s}' "${3:?apresentador|jogo|codigo|filme}" "$(date +%s%N)" > "$HOME/.local/state/parede/controle.json"; exit 0 ;;
-            cru|pecas|editar|rotulos|auto|texto)  # cada um aceita true|false
+            cru|pecas|editar|rotulos|auto|texto|painel)  # cada um aceita true|false
                 printf '{"%s": %s, "t": %s}' "$2" "${3:-true}" "$(date +%s%N)" > "$HOME/.local/state/parede/controle.json"; exit 0 ;;
             lente)  # parede replicas lente rosto|texto|l1|l2|l3 sx sy sw sh   (frações 0..1 do vídeo; para o slot `video`, da janela)
                 printf '{"marcar": {"slot": "%s", "sx": %s, "sy": %s, "sw": %s, "sh": %s}, "t": %s}' "${3:?slot}" "${4:?sx}" "${5:?sy}" "${6:?sw}" "${7:?sh}" "$(date +%s%N)" > "$HOME/.local/state/parede/controle.json"; exit 0 ;;
