@@ -498,11 +498,11 @@ Window {
     }
 
     // âncoras: a parede previsível e justa. 6 lentes IGUAIS (mesmo tamanho, a proporção exata do vídeo, quadro inteiro), uma por família de cor (OKLCH,
-    // parede-rosto), empilhadas na ordem do espectro (a sua, se você trocou). Cada uma tem ao lado uma coluna com o nome, a % do vídeo, uma barra e o
+    // parede-rosto), empilhadas na ordem padrão (a sua, se você trocou). Cada uma tem ao lado uma coluna com o nome, a % do vídeo, uma barra e o
     // MAPA de onde a cor mora (grade 16×9). Nada na estrutura depende do conteúdo: só os números e o mapa mudam. Cor ausente escurece, não some.
     property var familias: null      // {a, mapa} do parede-rosto: área e mapa de cada família
     property string famJson: ""
-    property var ancorasManual: null // disposição fixada pelo usuário: as 6 famílias de cima para baixo; null = a ordem do espectro
+    property var ancorasManual: null // disposição fixada pelo usuário: as 6 famílias de cima para baixo; null = a ordem padrão
     property int famSel: -1          // família selecionada pelo 1º clique, esperando o 2º para trocar de lugar
     readonly property var famNomes: ["vermelho", "laranja", "verde", "ciano", "azul", "roxo"]
     // matiz OKLCH e meia largura (graus) de cada família: os mesmos valores de FAMILIAS no parede-rosto (um teste confere)
@@ -511,7 +511,11 @@ Window {
     readonly property var famCor: ["#e5484d", "#f5a524", "#46c35f", "#22c5d6", "#3b82f6", "#a855f7"]  // a cor do nome, da barra e do mapa
     // quais famílias quase não aparecem agora ("1" = ausente): uma string, para só mexer nas lentes quando algo cruza o limite
     readonly property string famAusentes: familias ? familias.a.map(function (a) { return a < 0.01 ? "1" : "0"; }).join("") : "000000"
-    function telaAncoras() { return ancorasManual || [0, 1, 2, 3, 4, 5]; }
+    // a ordem padrão, de cima para baixo (índices de famNomes): ciano, azul, roxo, verde, vermelho, laranja. Em cima o olhar pouco usado, onde ficam as cores mais
+    // raras (ciano ficou cinza 47% do tempo); azul e roxo sobem juntos nos vídeos medidos, então ficam vizinhos. Embaixo, no ponto doce, as mais constantes
+    // (vermelho e laranja, presentes >95% do tempo e que também sobem juntas). O verde separa o bloco frio do quente (ele se exclui com o vermelho).
+    readonly property var ordemPadrao: [3, 4, 5, 2, 0, 1]
+    function telaAncoras() { return ancorasManual || ordemPadrao; }
     function trocarFamilias(a, b) {  // as duas cores trocam de lugar e a disposição inteira fica fixada (salva): é a sua
         var t = telaAncoras().slice(), i = t.indexOf(a), j = t.indexOf(b);
         if (i < 0 || j < 0 || i === j) return;
@@ -519,7 +523,7 @@ Window {
         ancorasManual = t;
         var n = copia(); n.ancoras = t; salvo = n; salvar();
     }
-    function soltarAncoras() {  // volta à ordem do espectro
+    function soltarAncoras() {  // volta à ordem padrão
         ancorasManual = null; famSel = -1;
         var n = copia(); delete n.ancoras; salvo = n; salvar();
     }
@@ -1162,7 +1166,7 @@ Window {
             "tricromia": "O quadro inteiro três vezes, empilhado: só o vermelho, só o azul e só o verde ficam coloridos.",
             "espectro": "12 lentes com o quadro inteiro, uma por cor, sempre no mesmo lugar para você decorar o mapa. Clique sobe a lente de tamanho (a de cima desce); clique direito solta. C troca para as faixas adaptativas, que seguem as cores da cena.",
             "paredão": "O mesmo quadro remontado em ×5 a ×1 peças; a abstração cresce para cima.",
-            "âncoras": "Estrutura fixa, só quadros inteiros: 6 cores, cada uma no seu lugar. As 3 que mais preenchem o vídeo (média de minutos) ficam na largura toda, as outras em metades, e a cena colorida de referência fica pequena no canto de cima. O contorno marca onde a cor mora. Clique numa cor e depois noutra para trocá-las de lugar (a disposição fica fixada); clique direito volta ao automático.",
+            "âncoras": "Estrutura fixa, só quadros inteiros: 6 cores, cada uma no seu lugar. As 3 que mais preenchem o vídeo (média de minutos) ficam na largura toda, as outras em metades, e a cena colorida de referência fica pequena no canto de cima. O contorno marca onde a cor mora. Clique numa cor e depois noutra para trocá-las de lugar (a disposição fica fixada); clique direito volta à ordem padrão.",
             "lupa": "Mexa o mouse sobre a lente de referência: as ampliações (5×, 3,2×, 2×) seguem o ponto."
         })
         readonly property string ajudaPadrao: "Perfil em uso: " + raiz.perfilAtual.nome + (raiz.perfil === "auto" ? " (escolhido pelo auto)" : "") + ". "

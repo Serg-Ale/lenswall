@@ -422,6 +422,12 @@ class Oklch(unittest.TestCase):
             self.assertIsNotNone(achado, chave)
             self.assertEqual([int(v) for v in achado.group(1).split(",")], [f[idx] for f in m.FAMILIAS], chave)
 
+    def test_a_ordem_padrao_do_qml_e_uma_permutacao_das_6_familias(self):
+        with open(os.path.join(os.path.dirname(__file__), "..", "share", "replicas.qml"), encoding="utf-8") as f:
+            achado = re.search(r"ordemPadrao: \[([\d,\s]+)\]", f.read())
+        self.assertIsNotNone(achado)
+        self.assertEqual(sorted(int(v) for v in achado.group(1).split(",")), list(range(6)))
+
 
 class TamanhosDoEspectro(unittest.TestCase):
     def test_a_contagem_de_tamanhos_e_sempre_2_2_4_4(self):
