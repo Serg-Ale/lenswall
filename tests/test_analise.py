@@ -297,52 +297,61 @@ class FamiliasFixas(unittest.TestCase):
         q[55:85, 112:152] = (220, 0, 0)   # azul no canto inferior direito
         return q
 
-    def test_cada_familia_tem_a_caixa_do_lugar_onde_esta(self):
+    def test_cada_familia_tem_o_mapa_do_lugar_onde_esta(self):
         m = carregar()
-        areas, caixas = m.medir_familias(self.quadro())
-        x, y, w, h = caixas[0]  # vermelho
-        self.assertLess(x + w / 2, 0.4)
-        self.assertLess(y + h / 2, 0.4)
-        x, y, w, h = caixas[4]  # azul
-        self.assertGreater(x + w / 2, 0.6)
-        self.assertGreater(y + h / 2, 0.6)
-        self.assertIsNone(caixas[2])  # sem verde
-        self.assertAlmostEqual(float(areas[0]), 30 * 40 / (90 * 160), places=2)
+        areas, mapas = m.medir_familias(self.quadro())
+        self.assertEqual(mapas.shape, (6, 9, 16))
+        self.assertGreater(mapas[0][:4, :6].mean(), 10 * mapas[0][5:, 10:].mean() + 1e-6)  # vermelho: em cima à esquerda, nada embaixo à direita
+        self.assertGreater(mapas[4][5:, 10:].mean(), 10 * mapas[4][:4, :6].mean() + 1e-6)  # azul: o contrário
+        self.assertEqual(float(areas[2]), 0.0)  # sem verde
+        self.assertAlmostEqual(float(areas[0]), 30 * 40 / (90 * 160), delta=0.01)
 
     def test_quadro_sem_cor_nao_mede_nada(self):
         m = carregar()
         self.assertIsNone(m.medir_familias(np.full((90, 160, 3), 128, dtype=np.uint8)))
 
-    def alimentar(self, m, areas, de, ate, passo=0.5):
-        t = de
-        while t < ate:
-            m.atualizar_familias((np.array(areas), [[0.1, 0.1, 0.3, 0.3]] * 6), t)
-            t += passo
-
-    def test_a_ordem_inicial_segue_a_area(self):
+    def test_so_a_area_do_video_conta(self):
         m = carregar()
-        self.alimentar(m, [0.05, 0.2, 0.01, 0.0, 0.3, 0.02], 0, 1)
-        self.assertEqual(m.E["fam"]["ordem"][:3], [4, 1, 0])
+        q = np.zeros((90, 160, 3), dtype=np.uint8)
+        q[:, :80] = (0, 0, 220)     # a metade esquerda (a moldura da janela, digamos) é vermelha
+        q[:, 80:] = (220, 0, 0)     # o vídeo, na metade direita, é azul
+        areas, _ = m.medir_familias(q, [0.5, 0.0, 0.5, 1.0])
+        self.assertLess(float(areas[0]), 0.01)
+        self.assertGreater(float(areas[4]), 0.9)
 
-    def test_pico_curto_de_outra_cor_nao_troca_o_ranking(self):
+    def test_a_media_acompanha_a_cena_em_segundos_e_quadro_sem_cor_nao_mexe(self):
         m = carregar()
-        self.alimentar(m, [0.3, 0.1, 0.05, 0.02, 0.02, 0.02], 0, 120)
-        antes = list(m.E["fam"]["ordem"])
-        self.alimentar(m, [0.0, 0.6, 0.05, 0.02, 0.02, 0.02], 120, 180)  # 1 min de uma cena toda da 2ª cor
-        self.assertEqual(m.E["fam"]["ordem"], antes)
+        a, mp = np.array([0.5, 0, 0, 0, 0, 0.0]), np.zeros((6, 9, 16))
+        b = np.array([0.0, 0, 0, 0, 0.5, 0.0])
+        m.atualizar_familias((a, mp), 0.0)
+        for i in range(1, 41):
+            m.atualizar_familias((b, mp), i * 0.5)  # 20 s de outra cena (≈ 6,7 constantes de tempo)
+        self.assertLess(float(m.E["fam"]["a"][0]), 0.01)
+        self.assertGreater(float(m.E["fam"]["a"][4]), 0.49)
+        antes = m.E["fam"]["a"].copy()
+        m.atualizar_familias(None, 30.0)
+        self.assertTrue(np.array_equal(antes, m.E["fam"]["a"]))
 
-    def test_mudanca_duradoura_de_cor_vira_a_dominante(self):
+    def test_o_mapa_gravado_e_uma_grade_de_digitos_normalizada(self):
         m = carregar()
-        self.alimentar(m, [0.3, 0.1, 0.05, 0.02, 0.02, 0.02], 0, 120)
-        self.alimentar(m, [0.0, 0.6, 0.05, 0.02, 0.02, 0.02], 120, 900)  # o vídeo virou outro (minutos de outra cor)
-        self.assertEqual(m.E["fam"]["ordem"][0], 1)
+        areas, mapas = m.medir_familias(self.quadro())
+        m.atualizar_familias((areas, mapas), 0.0)
+        g = m.familias_para_gravar()
+        self.assertEqual(len(g["mapa"]), 6)
+        self.assertTrue(all(len(s) == 16 * 9 and s.isdigit() for s in g["mapa"]))
+        self.assertIn("9", g["mapa"][0])        # normalizado pelo máximo da própria família
+        self.assertEqual(set(g["mapa"][2]), {"0"})  # família ausente: tudo zero
 
-    def test_quadro_sem_cor_nao_mexe_na_media(self):
+    def test_a_area_do_video_vem_do_arquivo_do_visualizador_e_lixo_e_ignorado(self):
+        import tempfile
         m = carregar()
-        self.alimentar(m, [0.3, 0.1, 0.05, 0.02, 0.02, 0.02], 0, 20)
-        a = m.E["fam"]["a"].copy()
-        m.atualizar_familias(None, 25)
-        self.assertTrue(np.array_equal(a, m.E["fam"]["a"]))
+        m.AREA = os.path.join(tempfile.mkdtemp(), "area.json")
+        for conteudo, esperado in (("[0.1, 0.2, 0.5, 0.6]", [0.1, 0.2, 0.5, 0.6]), ("lixo", [0.1, 0.2, 0.5, 0.6]), ("[0, 0, 0.01, 0.01]", [0.1, 0.2, 0.5, 0.6])):
+            with open(m.AREA, "w") as f:
+                f.write(conteudo)
+            os.utime(m.AREA, (m.E["area_m"] + 1, m.E["area_m"] + 1))
+            m.ler_area()
+            self.assertEqual(m.E["area"], esperado, conteudo)
 
 
 class MedicaoDeMatiz(unittest.TestCase):
@@ -406,7 +415,8 @@ class Oklch(unittest.TestCase):
 
     def test_o_qml_usa_as_mesmas_familias_do_detector(self):
         m = carregar()
-        qml = open(os.path.join(os.path.dirname(__file__), "..", "share", "replicas.qml"), encoding="utf-8").read()
+        with open(os.path.join(os.path.dirname(__file__), "..", "share", "replicas.qml"), encoding="utf-8") as f:
+            qml = f.read()
         for chave, idx in (("famMatiz", 1), ("famMeia", 2)):
             achado = re.search(chave + r": \[([\d,\s]+)\]", qml)
             self.assertIsNotNone(achado, chave)

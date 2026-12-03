@@ -16,8 +16,8 @@ Tudo em frações da janela capturada (0..1); o visualizador converte para o ví
   espectro as 12 faixas do círculo de cores, cada uma {i: início, l: largura, tam: 0..3} (frações): peso parecido por faixa,
          então toda lente tem o que mostrar e, juntas, refazem o quadro. "tam" é o tamanho da lente pela área colorida da
          faixa: 0 = grande (2 lentes), 1 = média-grande (2), 2 = média (4), 3 = pequena (4); null se quase não há cor
-  familias as 6 famílias de cor FIXAS (FAMILIAS, nesta ordem) do layout âncoras: {ordem: índices do maior para o menor, a: área média, onde: caixa [x,y,w,h] ou null}.
-         Médias de dezenas de segundos e ranking com histerese: não reiniciam nos cortes de cena, para a parede não ficar trocando
+  familias as 6 famílias de cor FIXAS (FAMILIAS, nesta ordem) do layout âncoras: {a: área na área do vídeo, mapa: grade 16×9 em dígitos 0-9 de onde a cor mora}.
+         Médias de poucos segundos (só acompanham a cena): a estrutura do layout não depende delas
   cena   contador de cortes de cena: muda a cada corte (o visualizador solta as lentes que o usuário fixou)
   video  retângulo do vídeo sem as barras pretas (letterbox/pillarbox), em frações da janela; null se não há barras
   texto  até 3 blocos de texto (legenda, slide, terminal). A faixa de baixo, onde moram as legendas, é lida a cada
@@ -36,6 +36,7 @@ import numpy as np
 cv2.setNumThreads(1)  # o OpenCV abre um thread por núcleo para cada análise: caro para poucos quadros por segundo
 MODELO = os.path.expanduser("~/.local/share/parede/yunet.onnx")
 PASTA = os.path.join(os.environ.get("XDG_RUNTIME_DIR", f"/run/user/{os.getuid()}"), "parede")
+AREA = os.path.join(PASTA, "area.json")  # a área do vídeo que o visualizador usa (a marcada com V ou a achada sem barras), em frações da janela
 QUADRO, GRANDE, FAIXA = (os.path.join(PASTA, n) for n in ("quadro.jpg", "quadro-grande.jpg", "faixa.png"))
 SAIDA = os.path.expanduser("~/.local/state/parede/rosto.json")
 SUAVIZA = 0.4          # peso da leitura nova na posição de um rosto
@@ -63,17 +64,15 @@ COR_UNIFORME = 0.2     # mistura com faixas iguais: nenhuma lente fica estreita 
 FAMILIAS = [("vermelho", 28, 22), ("laranja", 85, 35), ("verde", 145, 30), ("ciano", 200, 22), ("azul", 255, 33), ("roxo", 322, 40)]  # nome, matiz OKLCH (graus), meia largura
 FAM_CROMA = (0.04, 0.09)  # porta suave de croma OKLCH: abaixo do 1º é cinza (pele pastel e pixel quase preto não contam), acima do 2º é cor cheia
 FAM_TOL = 1.5             # o filtro mantém a cor cheia até 0,6×tol e a solta em tol, com tol = FAM_TOL × meia largura (igual ao cor.frag)
-FAM_TAU_AREA_S = 120.0  # constante de tempo da área média de cada família: o tamanho reflete o vídeo, não a cena (medido em 10 min de vídeos variados)
-FAM_TAU_ONDE_S = 8.0   # idem para a caixa de onde a cor mora (o contorno não pula)
-FAM_TROCA_MARGEM = 1.7   # a vizinha precisa ter 70% mais área média que quem está na frente do ranking...
-FAM_TROCA_S = 90.0       # ...por 90 s seguidos para as duas trocarem de tamanho (a 25 s/35%/20 s trocava ~2 vezes por minuto)
-FAM_AQUECE_S = 30.0      # nos primeiros segundos o ranking se ajusta livre (ainda não há média)
-FAM_PONTA, FAM_MARGEM, FAM_MINIMA = 6, 0.04, 0.12  # percentil cortado de cada ponta da caixa, folga e lado mínimo (frações do quadro)
+FAM_TAU_S = 3.0           # constante de tempo da área e do mapa de cada família: acompanham a cena sem tremer (a estrutura do layout nem depende deles)
+FAM_GRADE = (16, 9)       # o mapa de onde a cor mora: grade 16×9 do vídeo, com o peso médio da família em cada célula
+FAM_MAPA_PISO = 0.25      # peso de célula abaixo do qual o mapa nunca chega à intensidade máxima
+FAM_INSET = 0.012         # corta uma folga da borda da área do vídeo: contorno da janela e cantos arredondados não são cor do vídeo
 VIDEO_MINIMO = 0.3     # um vídeo achado menor que isto da janela é fade para preto, não o vídeo
 
 detector = None  # criado em main(): importar este arquivo (nos testes) não exige o modelo
 E = {"n_bordas": 0, "tam": None, "mtime": 0.0, "gmtime": 0.0, "trilhas": [], "principal": None, "ax": None, "ay": None, "cam": None,
-     "cantos": {}, "cena": None, "n_cortes": 0, "hist": None, "espectro": None, "areas": None, "rank": None, "fam": None, "medir_em": 0.0, "cortes": [], "cinema": False, "lmax": None, "cmax": None, "n_video": 0, "video": None, "prev": None, "mov": None, "acao": None, "acao_ult": 0.0, "texto": [], "faixa_em": 0.0, "tudo_em": 0.0, "gravado": None, "gravou_em": 0.0}
+     "cantos": {}, "cena": None, "n_cortes": 0, "hist": None, "espectro": None, "areas": None, "rank": None, "fam": None, "area": None, "area_m": 0.0, "medir_em": 0.0, "cortes": [], "cinema": False, "lmax": None, "cmax": None, "n_video": 0, "video": None, "prev": None, "mov": None, "acao": None, "acao_ult": 0.0, "texto": [], "faixa_em": 0.0, "tudo_em": 0.0, "gravado": None, "gravou_em": 0.0}
 
 
 def gravar(dados):
@@ -190,68 +189,65 @@ def peso_familia(croma, matiz, centro_graus, meia_graus):
     return _suave(*FAM_CROMA, croma) * (1 - _suave(tol * 0.6, tol, d))
 
 
-def medir_familias(bgr):
-    """(áreas, caixas) das famílias neste quadro: área = soma dos pesos / pixels (o que o filtro realmente mostra colorido); caixa = [x, y, w, h]
-    que cobre de FAM_PONTA% a 100-FAM_PONTA% dos pixels com peso > 0,5, com folga (None se quase não há pixel). None se o quadro quase não
-    tem cor (fade, preto e branco)."""
+def medir_familias(bgr, area=None):
+    """(áreas, mapas) das famílias neste quadro, medidos só DENTRO da área do vídeo (area = [x, y, w, h] em frações da janela capturada; o contorno da
+    janela e os controles do player não são cor do vídeo): área = soma dos pesos / pixels (o que o filtro realmente mostra colorido); mapa = grade
+    FAM_GRADE com o peso médio de cada célula (onde a cor mora). None se o quadro quase não tem cor (fade, preto e branco)."""
+    H, W = bgr.shape[:2]
+    ax, ay, aw, ah = area if area else (0.0, 0.0, 1.0, 1.0)
+    x0, x1 = round((ax + aw * FAM_INSET) * W), round((ax + aw * (1 - FAM_INSET)) * W)
+    y0, y1 = round((ay + ah * FAM_INSET) * H), round((ay + ah * (1 - FAM_INSET)) * H)
+    bgr = bgr[y0:y1, x0:x1]
+    if bgr.size == 0:
+        return None
     if bgr.shape[1] > 240:
         bgr = cv2.resize(bgr, (240, max(round(bgr.shape[0] * 240 / bgr.shape[1]), 1)), interpolation=cv2.INTER_AREA)
     croma, matiz = oklch(bgr)
     if (croma > FAM_CROMA[1]).mean() < COR_MINIMA:
         return None
-    alt, larg = croma.shape
-    areas, caixas = [], []
-    for _, centro, meia in FAMILIAS:
-        w = peso_familia(croma, matiz, centro, meia)
-        areas.append(float(w.mean()))
-        ys, xs = np.nonzero(w > 0.5)
-        if len(xs) < 8:
-            caixas.append(None)
-            continue
-        x0, x1 = np.percentile(xs, [FAM_PONTA, 100 - FAM_PONTA]) / larg
-        y0, y1 = np.percentile(ys, [FAM_PONTA, 100 - FAM_PONTA]) / alt
-        bw, bh = min(max(x1 - x0 + 2 * FAM_MARGEM, FAM_MINIMA), 1.0), min(max(y1 - y0 + 2 * FAM_MARGEM, FAM_MINIMA), 1.0)
-        caixas.append([min(max((x0 + x1) / 2 - bw / 2, 0.0), 1 - bw), min(max((y0 + y1) / 2 - bh / 2, 0.0), 1 - bh), bw, bh])
-    return np.array(areas), caixas
+    pesos = [peso_familia(croma, matiz, centro, meia) for _, centro, meia in FAMILIAS]
+    return (np.array([float(w.mean()) for w in pesos]),
+            np.array([cv2.resize(w.astype(np.float32), FAM_GRADE, interpolation=cv2.INTER_AREA) for w in pesos]))
 
 
 def atualizar_familias(medida, agora):
-    """Média móvel (por tempo, não por quadro) da área e da caixa de cada família, e o ranking de tamanhos com histerese: duas famílias
-    vizinhas só trocam de lugar no ranking depois que a de trás passa a da frente por FAM_TROCA_MARGEM durante FAM_TROCA_S segundos."""
+    """Média móvel (por tempo, não por quadro) da área e do mapa de cada família. Quadro sem cor segura o que há (a média não decai)."""
     if medida is None:
-        return  # quadro sem cor: segura o que há (a média não decai)
-    areas, caixas = medida
+        return
+    areas, mapas = medida
     F = E["fam"]
     if F is None:
-        E["fam"] = {"a": np.asarray(areas, dtype=np.float64), "onde": caixas, "ordem": [int(i) for i in np.argsort(-areas, kind="stable")],
-                    "pend": [0.0] * (len(FAMILIAS) - 1), "t": agora, "t0": agora}
+        E["fam"] = {"a": np.asarray(areas, dtype=np.float64), "mapa": np.asarray(mapas, dtype=np.float64), "t": agora}
         return
-    dt = min(max(agora - F["t"], 0.0), 2.0)
+    w = 1 - np.exp(-min(max(agora - F["t"], 0.0), 2.0) / FAM_TAU_S)
     F["t"] = agora
-    # no começo vale a média acumulada (a de 2 minutos ainda não existiria): peso 1/(tempo desde o início), nunca menor que o da média móvel
-    wa = max(1 - np.exp(-dt / FAM_TAU_AREA_S), min(dt / max(agora - F["t0"], 1e-6), 1.0))
-    wo = 1 - np.exp(-dt / FAM_TAU_ONDE_S)
-    F["a"] = F["a"] * (1 - wa) + np.asarray(areas) * wa
-    F["onde"] = [a if n is None else (n if a is None else [a[k] * (1 - wo) + n[k] * wo for k in range(4)]) for a, n in zip(F["onde"], caixas)]
-    if agora - F["t0"] < FAM_AQUECE_S:
-        F["ordem"] = [int(i) for i in np.argsort(-F["a"], kind="stable")]
-        return
-    ordem, pend = F["ordem"], F["pend"]
-    for i in range(len(ordem) - 1):
-        a, b = ordem[i], ordem[i + 1]
-        pend[i] = pend[i] + dt if F["a"][b] > F["a"][a] * FAM_TROCA_MARGEM else 0.0
-        if pend[i] >= FAM_TROCA_S:
-            ordem[i], ordem[i + 1] = b, a
-            F["pend"] = [0.0] * len(pend)
-            break
+    F["a"] = F["a"] * (1 - w) + np.asarray(areas) * w
+    F["mapa"] = F["mapa"] * (1 - w) + np.asarray(mapas) * w
 
 
 def familias_para_gravar():
+    """{a: área de cada família (frações do vídeo), mapa: por família, FAM_GRADE em dígitos 0-9 (linha a linha), normalizado pelo máximo da própria
+    família, com piso FAM_MAPA_PISO: uma cor quase ausente fica apagada em vez de acender o mapa inteiro com ruído}."""
     F = E["fam"]
     if F is None:
         return None
-    return {"ordem": F["ordem"], "a": [round(float(a), 3) for a in F["a"]],
-            "onde": [None if o is None else [round(float(v), 2) for v in o] for o in F["onde"]]}
+    mapa = ["".join(str(int(round(v * 9))) for v in (m / max(float(m.max()), FAM_MAPA_PISO)).clip(0, 1).ravel()) for m in F["mapa"]]
+    return {"a": [round(float(a), 3) for a in F["a"]], "mapa": mapa}
+
+
+def ler_area():
+    """A área do vídeo que o visualizador escreve em AREA quando muda. Sem arquivo ou com lixo, fica a anterior (None = a janela inteira)."""
+    try:
+        m = os.path.getmtime(AREA)
+        if m == E["area_m"]:
+            return
+        E["area_m"] = m
+        with open(AREA) as f:
+            v = json.load(f)
+    except (OSError, ValueError):
+        return
+    if isinstance(v, list) and len(v) == 4 and all(isinstance(x, (int, float)) for x in v) and 0 <= v[0] < 1 and 0 <= v[1] < 1 and v[2] > 0.1 and v[3] > 0.1:
+        E["area"] = [float(x) for x in v]
 
 
 # ---------- medição de matiz (opt-in: `parede replicas medir <rótulo>`) ----------
@@ -536,7 +532,8 @@ def analisar_quadro(grande, agora):
         esquecer_plano()
         E["hist"] = E["areas"] = E["rank"] = None  # outro plano, outras cores: a divisão e os tamanhos recomeçam já na cena nova
     repartir_espectro(grande)
-    atualizar_familias(medir_familias(grande), agora)
+    ler_area()
+    atualizar_familias(medir_familias(grande, E["area"]), agora)
     medir_matiz(grande, agora)
     achar_video(cinza)
     atualizar_cantos(cinza)

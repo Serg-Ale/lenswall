@@ -33,8 +33,25 @@ ganho de "inteligência" do detector:
 Pontos que AINDA violam a regra e devem ser migrados: espectro adaptativo (`C`: faixas e tamanhos seguem a cena e reiniciam a cada
 corte; o detector ainda calcula o espectro todo quadro mesmo no mapa fixo), lentes que somem por `redundantes()`/texto sem texto, a troca
 automática de perfil (`auto`) e o modo `cinema` (3 cortes em 30 s) que mudam o conjunto de lentes, `esquecer_plano()` reiniciando rosto,
-câmera e bordas a cada corte, e a `proporcao` do vídeo (`videoAuto`, achada ~5 s depois do início) que muda a estrutura. Limites conhecidos
-de `âncoras`: a média de famílias (`E["fam"]`) não reinicia na troca de vídeo, então o novo vídeo leva alguns minutos para assumir os
-tamanhos; com vídeo 4:3 ou vertical a estrutura perde linhas (a de cima primeiro, com a referência) em vez de encolher.
-- `âncoras` aceita disposição manual: clique em duas cores (ou `parede replicas trocar <cor> <cor>`) fixa a ordem das 6 famílias na tela (salva em
-  `lentes.json`, chave `ancoras`); o automático só volta com clique direito / `trocar soltar`. Na ordem manual a posição dentro da linha é a do usuário.
+câmera e bordas a cada corte, e a `proporcao` do vídeo (`videoAuto`, achada ~5 s depois do início) que muda a geometria dos layouts de perfil.
+O layout `âncoras` já segue a regra: nada na estrutura depende do conteúdo.
+
+## Espaço de cor, âncoras e medições (dez/2026)
+
+- O filtro (`share/cor.frag`) tem dois espaços, escolhidos por `ok: true` no objeto do filtro (uniform `espaco`): **OKLCH** (matiz + croma, porta de
+  croma 0,04–0,09) em `âncoras` e nos filtros "só vermelho/azul/verde/personalizado"; **HSV** (legado) em `tricromia`, `espectro` e no que sobrou.
+  Migrar o resto é pendência. Motivo da troca: a saturação HSV dispara em pixel quase preto (27% do que o detector contava como "cor" era escuro)
+  e trata pele pastel de forma irregular. Recompile o shader com `/usr/lib/qt6/bin/qsb --qt6 -o share/cor.frag.qsb share/cor.frag`.
+- As famílias de cor de `âncoras` vivem em dois lugares que precisam bater: `FAMILIAS` em `bin/parede-rosto` e `famMatiz/famMeia` no QML (um teste confere
+  só esses dois; a conta OKLCH também está no shader e em `matizOk`). O detector usa a mesma conta do shader (`peso_familia`): a área medida é a que
+  aparece colorida.
+- `âncoras` (tecla 8): 6 lentes IGUAIS (H/6 de altura, proporção exata do vídeo), uma por família, empilhadas na ordem do espectro ou na do usuário,
+  cada uma com uma coluna ao lado (nome, %, barra, mapa 16×9 de onde a cor mora). Só os números e o mapa mudam (médias de 3 s). Já houve ranking de
+  tamanho com média de 2 min e histerese; saiu porque o dono preferiu foco igual em todas as cores. Cor com <1% de área escurece a lente.
+- Trocar cores de lugar: clique em duas cores (lente ou coluna) ou `parede replicas trocar <cor> <cor>`; a disposição fica salva em `lentes.json` (chave
+  `ancoras`) até clique direito / `trocar soltar`.
+- O visualizador grava `area.json` (a área do vídeo: a marcada com `V` ou a achada sem barras) em `$XDG_RUNTIME_DIR/parede` e o detector mede as cores só
+  dentro dela, com uma folga de borda (`FAM_INSET`).
+- `parede replicas medir <rótulo>|parar` grava o histograma de matiz (só números) em `~/.local/state/parede/matiz.jsonl`. Medido em ~10 min de 3 tipos de
+  vídeo: 6 famílias separam melhor que 12 uniformes (5 de 12 vazias) e que 8 (3 de 8 vazias em cena de pele); foi o que decidiu manter 6.
+- Cuidado ao reinstalar: `./install.sh --skip-deps` agora mantém o shebang do venv no `parede-rosto` (sem isso o detector morre calado, sem OpenCV).

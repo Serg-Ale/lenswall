@@ -127,6 +127,13 @@ Window {
     }
     property bool cinema: false      // cortes de cena em ritmo de filme: rosto, câmera e ação não guiam as lentes (cada plano é outro)
     readonly property var area: salvo.video || videoAuto || {sx: 0, sy: 0, sw: 1, sh: 1}  // onde o vídeo está dentro da janela capturada
+    onAreaChanged: escreverArea()
+    function escreverArea() {  // o detector mede as cores só dentro da área do vídeo (a marcada com V ou a achada sem barras)
+        if (!runtimeDir) return;
+        var x = new XMLHttpRequest();
+        x.open("PUT", "file://" + runtimeDir + "/area.json");
+        x.send(JSON.stringify([area.sx, area.sy, area.sw, area.sh]));
+    }
     readonly property real proporcao: (area.sw * fonte.width) / (area.sh * fonte.height)  // proporção do vídeo, não da janela
 
     // lentes marcáveis de cada perfil: regiões do vídeo (frações) e os layouts de cada um; "0" na altura = a sobra
@@ -490,59 +497,51 @@ Window {
         return out;
     }
 
-    // âncoras: a parede previsível. Estrutura FIXA, a mesma sempre, só quadros INTEIROS. De cima para baixo: uma linha de meia largura com a 6ª cor e a
-    // cena colorida de referência (pequena, sempre no canto de cima à direita), uma de meia largura com a 4ª e a 5ª, e três na largura toda
-    // (3ª, 2ª e, no ponto doce do olhar embaixo, a que mais preenche o vídeo). Cada cor é uma das 6 famílias fixas (OKLCH, parede-rosto); o que
-    // muda, devagar (média de 2 minutos e 90 s de vantagem de 70% no detector), é em qual lugar cada cor está. Dentro de cada linha a ordem é fixa.
-    // Cor ausente escurece, não some.
-    property var familias: null      // {ordem, a, onde} do parede-rosto; null = a ordem padrão
-    property var ancorasManual: null // disposição fixada pelo usuário: as 6 famílias na ordem da tela (esquerda→direita, cima→baixo); null = automática
-    property int famSel: -1          // família selecionada pelo 1º clique, esperando o 2º para trocar de lugar
+    // âncoras: a parede previsível e justa. 6 lentes IGUAIS (mesmo tamanho, a proporção exata do vídeo, quadro inteiro), uma por família de cor (OKLCH,
+    // parede-rosto), empilhadas na ordem do espectro (a sua, se você trocou). Cada uma tem ao lado uma coluna com o nome, a % do vídeo, uma barra e o
+    // MAPA de onde a cor mora (grade 16×9). Nada na estrutura depende do conteúdo: só os números e o mapa mudam. Cor ausente escurece, não some.
+    property var familias: null      // {a, mapa} do parede-rosto: área e mapa de cada família
     property string famJson: ""
+    property var ancorasManual: null // disposição fixada pelo usuário: as 6 famílias de cima para baixo; null = a ordem do espectro
+    property int famSel: -1          // família selecionada pelo 1º clique, esperando o 2º para trocar de lugar
     readonly property var famNomes: ["vermelho", "laranja", "verde", "ciano", "azul", "roxo"]
     // matiz OKLCH e meia largura (graus) de cada família: os mesmos valores de FAMILIAS no parede-rosto (um teste confere)
     readonly property var famMatiz: [28, 85, 145, 200, 255, 322].map(function (g) { return g / 360; })
     readonly property var famMeia: [22, 35, 30, 22, 33, 40].map(function (g) { return g / 360; })
-    readonly property var famCor: ["#e5484d", "#f5a524", "#46c35f", "#22c5d6", "#3b82f6", "#a855f7"]  // só para o contorno
-    // as 6 famílias na ordem da tela: a do usuário (clique) ou a automática, pelo ranking de área e, dentro da linha de duas, pela ordem do círculo de cores
-    function telaAncoras() {
-        if (ancorasManual) return ancorasManual;
-        var ordem = familias ? familias.ordem : [0, 1, 2, 3, 4, 5];
-        return [ordem[5]].concat([ordem[3], ordem[4]].sort(function (a, b) { return a - b; }), [ordem[2], ordem[1], ordem[0]]);
-    }
-    function trocarFamilias(a, b) {  // as duas cores trocam de lugar e a disposição inteira fica fixada (salva): não muda mais sozinha
+    readonly property var famCor: ["#e5484d", "#f5a524", "#46c35f", "#22c5d6", "#3b82f6", "#a855f7"]  // a cor do nome, da barra e do mapa
+    // quais famílias quase não aparecem agora ("1" = ausente): uma string, para só mexer nas lentes quando algo cruza o limite
+    readonly property string famAusentes: familias ? familias.a.map(function (a) { return a < 0.01 ? "1" : "0"; }).join("") : "000000"
+    function telaAncoras() { return ancorasManual || [0, 1, 2, 3, 4, 5]; }
+    function trocarFamilias(a, b) {  // as duas cores trocam de lugar e a disposição inteira fica fixada (salva): é a sua
         var t = telaAncoras().slice(), i = t.indexOf(a), j = t.indexOf(b);
         if (i < 0 || j < 0 || i === j) return;
         t[i] = b; t[j] = a;
         ancorasManual = t;
         var n = copia(); n.ancoras = t; salvo = n; salvar();
     }
-    function soltarAncoras() {  // volta ao automático
+    function soltarAncoras() {  // volta à ordem do espectro
         ancorasManual = null; famSel = -1;
         var n = copia(); delete n.ancoras; salvo = n; salvar();
     }
+    // a geometria: 6 linhas de H/6; a lente tem a proporção do vídeo (w = h·p) e a coluna fica com o resto da largura. Vídeo mais largo que a linha
+    // (w > W): a lente ocupa a largura toda e corta um pouco dos lados, sem coluna.
+    readonly property var geoAncoras: {
+        var h = height / 6, w = Math.min(width, h * proporcao);
+        return {h: h, w: w, coluna: width - w >= 0.12 * width};
+    }
     function montarAncoras() {
-        var W = width, H = height, g = gap, p = proporcao, out = [], F = familias, t = telaAncoras();
-        var linhas = [[t[0], null], [t[1], t[2]], [t[3]], [t[4]], [t[5]]];  // null = a cena colorida de referência
-        function natural(ls) { var t = 0; ls.forEach(function (l) { t += W / l.length / p; }); return t; }
-        while (linhas.length > 2 && natural(linhas) > H) linhas.shift();  // proporção do vídeo alta demais para tudo: a estrutura encolhe, igual sempre
-        while (H / natural(linhas) > 1.3) linhas.unshift([null]);          // vídeo muito largo: mais cenas inteiras em cima
-        var f = Math.max(H / natural(linhas), 1), y = 0;  // a sobra de altura vai para as lentes (corte leve nas laterais, nunca esticado)
-        linhas.forEach(function (l) {
-            var w = W / l.length, h = w / p * f;
-            l.forEach(function (i, j) {
-                var a = i === null ? 1 : (F ? F.a[i] : 1), box = i !== null && F ? F.onde[i] : null;
-                var cl = celula(j * w + g / 2, y + g / 2, w - g, h - g, cobrir(w - g, h - g, 1, 0.5, 0.5),
-                                i === null ? "cena" : famNomes[i] + (F ? " " + Math.round(a * 100) + "%" : ""), a < 0.01 ? 0.45 : 1,
-                                i === null ? {sat: 0} : {ok: true, sat: -1, contraste: 0.1, matiz: famMatiz[i], tol: famMeia[i] * 1.5});  // a cena de referência fica em cores mesmo com o filtro global (F)
-                if (i !== null) cl.familia = i;
-                if (box && a >= 0.01 && box[2] * box[3] < 0.7) { cl.caixa = box; cl.corCaixa = famCor[i]; }  // caixa do quadro todo não diz nada
-                out.push(cl);
-            });
-            y += h;
+        var g = gap, G = geoAncoras, t = telaAncoras(), out = [];
+        t.forEach(function (i, k) {
+            var cl = celula(g / 2, k * G.h + g / 2, G.w - g, G.h - g, cobrir(G.w - g, G.h - g, 1, 0.5, 0.5), famNomes[i], famAusentes.charAt(i) === "1" ? 0.45 : 1,
+                            {ok: true, sat: -1, contraste: 0.1, matiz: famMatiz[i], tol: famMeia[i] * 1.5});
+            cl.familia = i;
+            out.push(cl);
         });
         return out;
     }
+    // as colunas ao lado das lentes (retângulos na tela): nome, % do vídeo, barra e mapa de onde a cor mora
+    readonly property var colunasAncoras: layouts[layoutAtual].nome === "âncoras" && !cru && geoAncoras.coluna
+        ? telaAncoras().map(function (i, k) { return {fam: i, x: geoAncoras.w, y: k * geoAncoras.h, w: width - geoAncoras.w, h: geoAncoras.h}; }) : []
 
     // as células do layout idx na tela inteira (o painel desenha as miniaturas com a mesma conta)
     function montar(idx) {
@@ -662,6 +661,7 @@ Window {
                 if (Array.isArray(salvo.ancoras) && salvo.ancoras.length === 6 && salvo.ancoras.slice().sort().join() === "0,1,2,3,4,5") ancorasManual = salvo.ancoras;
             }
         } catch (e) { }
+        escreverArea();  // o detector precisa da área desde o começo, não só quando ela mudar
         dica.mostrar();
     }
 
@@ -757,20 +757,6 @@ Window {
                 sourceRect: Qt.rect(cel.sx_ * fonte.width, cel.sy_ * fonte.height, cel.sw_ * fonte.width, cel.sh_ * fonte.height)
             }
 
-            // onde a cor mora (âncoras): contorno na própria cor, sobre o quadro inteiro da lente
-            Rectangle {
-                readonly property var cx: cel.alvo.caixa || [0, 0, 0, 0]
-                visible: !!cel.alvo.caixa && cel.fit_ < 0.01
-                // a caixa está em frações do vídeo; a lente mostra a região (sx_, sy_, sw_, sh_) da janela
-                x: ((raiz.area.sx + cx[0] * raiz.area.sw) - cel.sx_) / cel.sw_ * cel.width
-                y: ((raiz.area.sy + cx[1] * raiz.area.sh) - cel.sy_) / cel.sh_ * cel.height
-                width: cx[2] * raiz.area.sw / cel.sw_ * cel.width
-                height: cx[3] * raiz.area.sh / cel.sh_ * cel.height
-                color: "transparent"
-                border.width: 2
-                border.color: cel.alvo.corCaixa || "white"
-            }
-
             // âncoras: a cor escolhida pelo 1º clique, esperando o 2º
             Rectangle {
                 anchors.fill: parent
@@ -845,6 +831,50 @@ Window {
         }
     }
 
+    // âncoras: a coluna de cada cor (nome, %, barra, mapa de onde ela mora)
+    Repeater {
+        model: raiz.colunasAncoras
+        delegate: Rectangle {
+            id: coluna
+            required property var modelData
+            readonly property string mapa: raiz.familias ? raiz.familias.mapa[modelData.fam] : ""
+            readonly property real area: raiz.familias ? raiz.familias.a[modelData.fam] : 0
+            readonly property color cor: raiz.famCor[modelData.fam]
+            x: modelData.x; y: modelData.y; width: modelData.w; height: modelData.h
+            color: "#121212"
+            border.width: raiz.famSel === modelData.fam ? 5 : 0
+            border.color: "white"
+            Text {
+                x: 14; y: 12
+                text: raiz.famNomes[modelData.fam] + "  " + Math.round(coluna.area * 100) + "%"
+                color: "white"; font.pixelSize: Math.max(14, coluna.height * 0.06); font.bold: true
+            }
+            Rectangle {  // a barra: 40% do vídeo da cor enche a barra
+                x: 14; y: coluna.height * 0.06 + 28; height: 12; radius: 3
+                width: Math.min(coluna.area / 0.4, 1) * (coluna.width - 28)
+                color: coluna.cor
+            }
+            Canvas {  // o mapa: grade 16×9 do vídeo; mais forte onde mais da cor
+                id: mapaTela
+                x: 14; y: coluna.height * 0.06 + 56
+                width: coluna.width - 28; height: width * 9 / 16
+                onPaint: {
+                    var c = getContext("2d"), m = coluna.mapa, cw = width / 16, ch = height / 9;
+                    c.clearRect(0, 0, width, height);
+                    c.fillStyle = "#1c1c1c";
+                    c.fillRect(0, 0, width, height);
+                    c.fillStyle = Qt.rgba(coluna.cor.r, coluna.cor.g, coluna.cor.b, 1);
+                    for (var k = 0; k < m.length; k++) {
+                        c.globalAlpha = Math.pow(parseInt(m.charAt(k)) / 9, 0.8);
+                        if (c.globalAlpha > 0.02) c.fillRect((k % 16) * cw, Math.floor(k / 16) * ch, cw + 0.5, ch + 0.5);
+                    }
+                    c.globalAlpha = 1;
+                }
+                Connections { target: coluna; function onMapaChanged() { mapaTela.requestPaint(); } }
+            }
+        }
+    }
+
     // espectro interativo: clique esquerdo puxa a lente para um tamanho maior (a que ocupava o lugar desce); direito solta todas
     MouseArea {
         anchors.fill: parent
@@ -866,10 +896,11 @@ Window {
         cursorShape: Qt.PointingHandCursor
         onClicked: (m) => {
             if (m.button === Qt.RightButton) { raiz.soltarAncoras(); return; }
-            var c = raiz.celulas.find(function (c) { return m.x >= c.x && m.x <= c.x + c.w && m.y >= c.y && m.y <= c.y + c.h; });
-            if (!c || c.familia === undefined || c.familia === raiz.famSel) raiz.famSel = -1;
-            else if (raiz.famSel < 0) raiz.famSel = c.familia;
-            else { raiz.trocarFamilias(raiz.famSel, c.familia); raiz.famSel = -1; }
+            var dentro = function (c) { return m.x >= c.x && m.x <= c.x + c.w && m.y >= c.y && m.y <= c.y + c.h; };
+            var c = raiz.celulas.find(dentro) || raiz.colunasAncoras.find(dentro), fam = c ? (c.familia !== undefined ? c.familia : c.fam) : undefined;
+            if (fam === undefined || fam === raiz.famSel) raiz.famSel = -1;
+            else if (raiz.famSel < 0) raiz.famSel = fam;
+            else { raiz.trocarFamilias(raiz.famSel, fam); raiz.famSel = -1; }
         }
     }
 
