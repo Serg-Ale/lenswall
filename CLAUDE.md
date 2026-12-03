@@ -45,7 +45,7 @@ O layout `âncoras` já segue a regra: nada na estrutura depende do conteúdo.
 - As famílias de cor de `âncoras` vivem em dois lugares que precisam bater: `FAMILIAS` em `bin/parede-rosto` e `famMatiz/famMeia` no QML (um teste confere
   só esses dois; a conta OKLCH também está no shader e em `matizOk`). O detector usa a mesma conta do shader (`peso_familia`): a área medida é a que
   aparece colorida.
-- `âncoras` (tecla 8): 6 lentes IGUAIS (H/6 de altura, proporção exata do vídeo), uma por família, empilhadas na ordem padrão (ciano, azul, roxo, verde, vermelho, laranja: raras em cima, constantes no ponto doce) ou na do usuário,
+- `âncoras` (tecla 8): 6 lentes IGUAIS (H/6 de altura, proporção exata do vídeo), uma por família, empilhadas na ordem padrão (azul, roxo, ciano, verde, vermelho, laranja, escolha do dono: frio em cima, quente e constante no ponto doce) ou na do usuário,
   cada uma com uma coluna ao lado (nome, %, barra, mapa 16×9 de onde a cor mora). Só os números e o mapa mudam (médias de 3 s). Já houve ranking de
   tamanho com média de 2 min e histerese; saiu porque o dono preferiu foco igual em todas as cores.
 - Trocar cores de lugar: clique em duas cores (lente ou coluna) ou `parede replicas trocar <cor> <cor>`; a disposição fica salva em `lentes.json` (chave

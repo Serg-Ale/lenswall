@@ -509,10 +509,9 @@ Window {
     readonly property var famMatiz: [28, 85, 145, 200, 255, 322].map(function (g) { return g / 360; })
     readonly property var famMeia: [22, 35, 30, 22, 33, 40].map(function (g) { return g / 360; })
     readonly property var famCor: ["#e5484d", "#f5a524", "#46c35f", "#22c5d6", "#3b82f6", "#a855f7"]  // a cor do nome, da barra e do mapa
-    // a ordem padrão, de cima para baixo (índices de famNomes): ciano, azul, roxo, verde, vermelho, laranja. Em cima o olhar pouco usado, onde ficam as cores mais
-    // raras (ciano ficou cinza 47% do tempo); azul e roxo sobem juntos nos vídeos medidos, então ficam vizinhos. Embaixo, no ponto doce, as mais constantes
-    // (vermelho e laranja, presentes >95% do tempo e que também sobem juntas). O verde separa o bloco frio do quente (ele se exclui com o vermelho).
-    readonly property var ordemPadrao: [3, 4, 5, 2, 0, 1]
+    // a ordem padrão, de cima para baixo (índices de famNomes): azul, roxo, ciano, verde, vermelho, laranja (escolha do dono). Em cima o frio, embaixo o
+    // quente; vermelho e laranja, as mais constantes nos vídeos medidos, ficam no ponto doce do olhar.
+    readonly property var ordemPadrao: [4, 5, 3, 2, 0, 1]
     function telaAncoras() { return ancorasManual || ordemPadrao; }
     function trocarFamilias(a, b) {  // as duas cores trocam de lugar e a disposição inteira fica fixada (salva): é a sua
         var t = telaAncoras().slice(), i = t.indexOf(a), j = t.indexOf(b);
