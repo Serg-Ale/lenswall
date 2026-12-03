@@ -51,6 +51,11 @@ case "${1:-}" in
                 else printf '{"promover": %d, "t": %s}' "${3:?uso: parede replicas promover 0-11|soltar}" "$(date +%s%N)"; fi > "$HOME/.local/state/parede/controle.json"; exit 0 ;;
             lente)  # parede replicas lente rosto|texto|l1|l2|l3 sx sy sw sh   (frações 0..1 do vídeo; para o slot `video`, da janela)
                 printf '{"marcar": {"slot": "%s", "sx": %s, "sy": %s, "sw": %s, "sh": %s}, "t": %s}' "${3:?slot}" "${4:?sx}" "${5:?sy}" "${6:?sw}" "${7:?sh}" "$(date +%s%N)" > "$HOME/.local/state/parede/controle.json"; exit 0 ;;
+            trocar)  # parede replicas trocar <cor> <cor> | soltar : no layout âncoras, troca duas cores de lugar (como clicar nelas) ou volta ao automático
+                if [ "${3:-}" = soltar ]; then printf '{"trocar": "soltar", "t": %s}' "$(date +%s%N)" > "$HOME/.local/state/parede/controle.json"; exit 0; fi
+                nomes=(vermelho laranja verde ciano azul roxo); idx() { local i; for i in "${!nomes[@]}"; do [ "${nomes[$i]}" = "$1" ] && { echo "$i"; return; }; done; echo "cor inválida: $1 (${nomes[*]})" >&2; exit 2; }
+                a=$(idx "${3:?uso: parede replicas trocar <cor> <cor>|soltar}"); b=$(idx "${4:?segunda cor}")
+                printf '{"trocar": [%s, %s], "t": %s}' "$a" "$b" "$(date +%s%N)" > "$HOME/.local/state/parede/controle.json"; exit 0 ;;
             medir)  # parede replicas medir <rótulo> : grava o histograma de matiz (5 em 5 s) com esse rótulo; `medir parar` encerra; log em ~/.local/state/parede/matiz.jsonl
                 if [ "${3:-}" = parar ]; then rm -f "$HOME/.local/state/parede/medir-matiz"; else printf '%s' "${3:?uso: parede replicas medir <rótulo>|parar}" > "$HOME/.local/state/parede/medir-matiz"; fi; exit 0 ;;
             escolher)  # esquece a janela capturada: o KDE pergunta de novo (ex.: para capturar o Stremio)

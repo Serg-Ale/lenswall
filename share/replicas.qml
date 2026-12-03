@@ -496,17 +496,34 @@ Window {
     // muda, devagar (média de 2 minutos e 90 s de vantagem de 70% no detector), é em qual lugar cada cor está. Dentro de cada linha a ordem é fixa.
     // Cor ausente escurece, não some.
     property var familias: null      // {ordem, a, onde} do parede-rosto; null = a ordem padrão
+    property var ancorasManual: null // disposição fixada pelo usuário: as 6 famílias na ordem da tela (esquerda→direita, cima→baixo); null = automática
+    property int famSel: -1          // família selecionada pelo 1º clique, esperando o 2º para trocar de lugar
     property string famJson: ""
     readonly property var famNomes: ["vermelho", "laranja", "verde", "ciano", "azul", "roxo"]
     // matiz OKLCH e meia largura (graus) de cada família: os mesmos valores de FAMILIAS no parede-rosto (um teste confere)
     readonly property var famMatiz: [28, 85, 145, 200, 255, 322].map(function (g) { return g / 360; })
     readonly property var famMeia: [22, 35, 30, 22, 33, 40].map(function (g) { return g / 360; })
     readonly property var famCor: ["#e5484d", "#f5a524", "#46c35f", "#22c5d6", "#3b82f6", "#a855f7"]  // só para o contorno
+    // as 6 famílias na ordem da tela: a do usuário (clique) ou a automática, pelo ranking de área e, dentro da linha de duas, pela ordem do círculo de cores
+    function telaAncoras() {
+        if (ancorasManual) return ancorasManual;
+        var ordem = familias ? familias.ordem : [0, 1, 2, 3, 4, 5];
+        return [ordem[5]].concat([ordem[3], ordem[4]].sort(function (a, b) { return a - b; }), [ordem[2], ordem[1], ordem[0]]);
+    }
+    function trocarFamilias(a, b) {  // as duas cores trocam de lugar e a disposição inteira fica fixada (salva): não muda mais sozinha
+        var t = telaAncoras().slice(), i = t.indexOf(a), j = t.indexOf(b);
+        if (i < 0 || j < 0 || i === j) return;
+        t[i] = b; t[j] = a;
+        ancorasManual = t;
+        var n = copia(); n.ancoras = t; salvo = n; salvar();
+    }
+    function soltarAncoras() {  // volta ao automático
+        ancorasManual = null; famSel = -1;
+        var n = copia(); delete n.ancoras; salvo = n; salvar();
+    }
     function montarAncoras() {
-        var W = width, H = height, g = gap, p = proporcao, out = [], F = familias;
-        var ordem = F ? F.ordem : [0, 1, 2, 3, 4, 5];
-        function porCor(l) { return l.slice().sort(function (a, b) { return a - b; }); }  // dentro da linha, sempre a ordem do círculo de cores
-        var linhas = [[ordem[5], null], porCor([ordem[3], ordem[4]]), [ordem[2]], [ordem[1]], [ordem[0]]];  // null = a cena colorida de referência
+        var W = width, H = height, g = gap, p = proporcao, out = [], F = familias, t = telaAncoras();
+        var linhas = [[t[0], null], [t[1], t[2]], [t[3]], [t[4]], [t[5]]];  // null = a cena colorida de referência
         function natural(ls) { var t = 0; ls.forEach(function (l) { t += W / l.length / p; }); return t; }
         while (linhas.length > 2 && natural(linhas) > H) linhas.shift();  // proporção do vídeo alta demais para tudo: a estrutura encolhe, igual sempre
         while (H / natural(linhas) > 1.3) linhas.unshift([null]);          // vídeo muito largo: mais cenas inteiras em cima
@@ -518,6 +535,7 @@ Window {
                 var cl = celula(j * w + g / 2, y + g / 2, w - g, h - g, cobrir(w - g, h - g, 1, 0.5, 0.5),
                                 i === null ? "cena" : famNomes[i] + (F ? " " + Math.round(a * 100) + "%" : ""), a < 0.01 ? 0.45 : 1,
                                 i === null ? {sat: 0} : {ok: true, sat: -1, contraste: 0.1, matiz: famMatiz[i], tol: famMeia[i] * 1.5});  // a cena de referência fica em cores mesmo com o filtro global (F)
+                if (i !== null) cl.familia = i;
                 if (box && a >= 0.01 && box[2] * box[3] < 0.7) { cl.caixa = box; cl.corCaixa = famCor[i]; }  // caixa do quadro todo não diz nada
                 out.push(cl);
             });
@@ -641,6 +659,7 @@ Window {
                 salvo = JSON.parse(l.responseText);
                 if (salvo.perfil && (salvo.perfil === "auto" || perfis[salvo.perfil])) perfil = salvo.perfil;
                 if (salvo.autoTexto === false) autoTexto = false;
+                if (Array.isArray(salvo.ancoras) && salvo.ancoras.length === 6 && salvo.ancoras.slice().sort().join() === "0,1,2,3,4,5") ancorasManual = salvo.ancoras;
             }
         } catch (e) { }
         dica.mostrar();
@@ -752,6 +771,15 @@ Window {
                 border.color: cel.alvo.corCaixa || "white"
             }
 
+            // âncoras: a cor escolhida pelo 1º clique, esperando o 2º
+            Rectangle {
+                anchors.fill: parent
+                visible: cel.alvo.familia !== undefined && cel.alvo.familia === raiz.famSel
+                color: "transparent"
+                border.width: 5
+                border.color: "white"
+            }
+
             // vídeo cru: o quadro inteiro sobre o próprio fundo desfocado
             Item {
                 anchors.fill: parent
@@ -827,6 +855,21 @@ Window {
             if (m.button === Qt.RightButton) { raiz.fixados = []; return; }
             var c = raiz.celulas.find(function (c) { return m.x >= c.x && m.x <= c.x + c.w && m.y >= c.y && m.y <= c.y + c.h; });
             if (c && c.faixa !== undefined) raiz.promover(c.faixa);
+        }
+    }
+
+    // âncoras: clique numa cor e depois noutra troca as duas de lugar (a disposição fica fixada e salva); clique na mesma cancela; direito volta ao automático
+    MouseArea {
+        anchors.fill: parent
+        acceptedButtons: Qt.LeftButton | Qt.RightButton
+        enabled: raiz.layouts[raiz.layoutAtual].nome === "âncoras" && !raiz.cru && !raiz.editando
+        cursorShape: Qt.PointingHandCursor
+        onClicked: (m) => {
+            if (m.button === Qt.RightButton) { raiz.soltarAncoras(); return; }
+            var c = raiz.celulas.find(function (c) { return m.x >= c.x && m.x <= c.x + c.w && m.y >= c.y && m.y <= c.y + c.h; });
+            if (!c || c.familia === undefined || c.familia === raiz.famSel) raiz.famSel = -1;
+            else if (raiz.famSel < 0) raiz.famSel = c.familia;
+            else { raiz.trocarFamilias(raiz.famSel, c.familia); raiz.famSel = -1; }
         }
     }
 
@@ -1002,6 +1045,7 @@ Window {
             if (c.coresFixas !== undefined) { raiz.espectroFixo = c.coresFixas; raiz.fixados = []; }
             if (c.promover !== undefined) raiz.promover(c.promover);   // o mesmo que clicar na lente dessa faixa (0-11)
             if (c.soltar) raiz.fixados = [];
+            if (c.trocar !== undefined) { if (c.trocar === "soltar") raiz.soltarAncoras(); else raiz.trocarFamilias(c.trocar[0], c.trocar[1]); }  // como clicar nas duas cores
             if (c.filtroCor !== undefined) raiz.filtroCor(c.filtroCor.modo, c.filtroCor.cor);
             if (c.filtro !== undefined) raiz.filtro = Math.min(Math.max(c.filtro, 0), raiz.filtros.length - 1);
             if (c.texto !== undefined) raiz.definirAutoTexto(c.texto);
@@ -1087,7 +1131,7 @@ Window {
             "tricromia": "O quadro inteiro três vezes, empilhado: só o vermelho, só o azul e só o verde ficam coloridos.",
             "espectro": "12 lentes com o quadro inteiro, uma por cor, sempre no mesmo lugar para você decorar o mapa. Clique sobe a lente de tamanho (a de cima desce); clique direito solta. C troca para as faixas adaptativas, que seguem as cores da cena.",
             "paredão": "O mesmo quadro remontado em ×5 a ×1 peças; a abstração cresce para cima.",
-            "âncoras": "Estrutura fixa, só quadros inteiros: 6 cores, cada uma no seu lugar. As 3 que mais preenchem o vídeo (média de minutos) ficam na largura toda, as outras em metades, e a cena colorida de referência fica pequena no canto de cima. O contorno marca onde a cor mora.",
+            "âncoras": "Estrutura fixa, só quadros inteiros: 6 cores, cada uma no seu lugar. As 3 que mais preenchem o vídeo (média de minutos) ficam na largura toda, as outras em metades, e a cena colorida de referência fica pequena no canto de cima. O contorno marca onde a cor mora. Clique numa cor e depois noutra para trocá-las de lugar (a disposição fica fixada); clique direito volta ao automático.",
             "lupa": "Mexa o mouse sobre a lente de referência: as ampliações (5×, 3,2×, 2×) seguem o ponto."
         })
         readonly property string ajudaPadrao: "Perfil em uso: " + raiz.perfilAtual.nome + (raiz.perfil === "auto" ? " (escolhido pelo auto)" : "") + ". "

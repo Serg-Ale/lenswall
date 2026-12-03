@@ -36,3 +36,5 @@ automática de perfil (`auto`) e o modo `cinema` (3 cortes em 30 s) que mudam o 
 câmera e bordas a cada corte, e a `proporcao` do vídeo (`videoAuto`, achada ~5 s depois do início) que muda a estrutura. Limites conhecidos
 de `âncoras`: a média de famílias (`E["fam"]`) não reinicia na troca de vídeo, então o novo vídeo leva alguns minutos para assumir os
 tamanhos; com vídeo 4:3 ou vertical a estrutura perde linhas (a de cima primeiro, com a referência) em vez de encolher.
+- `âncoras` aceita disposição manual: clique em duas cores (ou `parede replicas trocar <cor> <cor>`) fixa a ordem das 6 famílias na tela (salva em
+  `lentes.json`, chave `ancoras`); o automático só volta com clique direito / `trocar soltar`. Na ordem manual a posição dentro da linha é a do usuário.

@@ -31,7 +31,7 @@ O layout que abre por padrão é o **espectro**. Cada perfil traz 3 layouts pró
 | jogo / streamer | câmera, cantos ↗↙↘, texto, ação | assistir, metades, cantos |
 | código / palestra | metades ◀▶, topo, terminal, barra lateral | metades, terminal, painéis |
 | filme / série | terços ◀ central ▶, legenda, ação, close | cinema, ação, close |
-| todos | | **tricromia** (o quadro 3×, empilhado: só vermelho, só azul, só verde), **espectro** (12 lentes com o quadro inteiro, uma por cor, sempre no mesmo lugar e tamanho para decorar o mapa; clique sobe a lente. `C` troca para faixas *adaptativas*: as cores da cena repartidas em 12 faixas de mesmo peso, com tamanho pela área colorida), **paredão** (o quadro remontado em ×5…×1 peças, a abstração cresce para cima) e **lupa** (o mouse escolhe o ponto; 5×, 3,2×, 2×), e **âncoras** (tecla `8`: 6 famílias de cor fixas, cada uma no seu lugar, só quadros inteiros; as 3 que mais preenchem o vídeo, pela média de minutos, ficam na largura toda, as outras em metades, e a cena colorida de referência fica pequena em cima; o contorno marca onde a cor mora. Estrutura estável: só reordena devagar) |
+| todos | | **tricromia** (o quadro 3×, empilhado: só vermelho, só azul, só verde), **espectro** (12 lentes com o quadro inteiro, uma por cor, sempre no mesmo lugar e tamanho para decorar o mapa; clique sobe a lente. `C` troca para faixas *adaptativas*: as cores da cena repartidas em 12 faixas de mesmo peso, com tamanho pela área colorida), **paredão** (o quadro remontado em ×5…×1 peças, a abstração cresce para cima) e **lupa** (o mouse escolhe o ponto; 5×, 3,2×, 2×), e **âncoras** (tecla `8`: 6 famílias de cor fixas, cada uma no seu lugar, só quadros inteiros; as 3 que mais preenchem o vídeo, pela média de minutos, ficam na largura toda, as outras em metades, e a cena colorida de referência fica pequena em cima; o contorno marca onde a cor mora. Estrutura estável: só reordena devagar. **Clique numa cor e depois noutra para trocá-las de lugar**: a disposição fica fixada e salva; clique direito volta ao automático) |
 
 Regras dos layouts: o **panorama** é rígido (altura exata do vídeo, nunca estica); a faixa de **texto** e a da **câmera**
 têm a altura do formato da lente, então preenchem a largura e ficam centradas; uma lente que mostra o mesmo que outra
@@ -68,6 +68,7 @@ Também por linha de comando (o visualizador lê `~/.local/state/parede/controle
 ```
 parede replicas                       abre (a 1ª vez o KDE pergunta qual janela capturar)
 parede replicas layout 1..8           perfil auto|apresentador|jogo|codigo|filme
+parede replicas trocar vermelho azul   no layout âncoras: troca duas cores de lugar (laranja verde ciano azul roxo); `trocar soltar` volta ao automático
 parede replicas cru|pecas|rotulos|auto|texto|editar [true|false]
 parede replicas lente SLOT sx sy sw sh   marca uma lente (frações 0..1 do vídeo)
 parede replicas filtro 0..13         filtro de cor (0 normal … 6 matrix … 13 personalizado)
