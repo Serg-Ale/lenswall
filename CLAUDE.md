@@ -19,7 +19,7 @@ Quem olha a parede é uma pessoa, e uma parede que se reorganiza o tempo todo co
 ganho de "inteligência" do detector:
 
 - **A estrutura é fixa.** Mesmas lentes, mesmas posições, mesma ordem. Nada de criar lente nova, trocar lugares ou mudar o número de
-  lentes por causa do conteúdo. Cada cor/lente tem o seu lugar e o aprende-se de cabeça. Lente sem conteúdo escurece (`dim`), não some.
+  lentes por causa do conteúdo. Cada cor/lente tem o seu lugar e o aprende-se de cabeça. Lente sem conteúdo continua visível e inteira: nada de escurecer (`dim`) nem desativar, decisão do dono.
 - **Só o que é lento muda**, e muda por média de tempo (dezenas de segundos), nunca por quadro nem por corte de cena. Troca de
   tamanho/posição exige histerese: o desafiante precisa ficar à frente por uma margem E por vários segundos seguidos.
 - **Cortes de cena não reiniciam nada** que o usuário já decorou (tamanhos, ordem, caixas). A escolha por "o que domina" olha o vídeo,
@@ -47,7 +47,7 @@ O layout `âncoras` já segue a regra: nada na estrutura depende do conteúdo.
   aparece colorida.
 - `âncoras` (tecla 8): 6 lentes IGUAIS (H/6 de altura, proporção exata do vídeo), uma por família, empilhadas na ordem padrão (ciano, azul, roxo, verde, vermelho, laranja: raras em cima, constantes no ponto doce) ou na do usuário,
   cada uma com uma coluna ao lado (nome, %, barra, mapa 16×9 de onde a cor mora). Só os números e o mapa mudam (médias de 3 s). Já houve ranking de
-  tamanho com média de 2 min e histerese; saiu porque o dono preferiu foco igual em todas as cores. Cor com <1% de área escurece a lente.
+  tamanho com média de 2 min e histerese; saiu porque o dono preferiu foco igual em todas as cores.
 - Trocar cores de lugar: clique em duas cores (lente ou coluna) ou `parede replicas trocar <cor> <cor>`; a disposição fica salva em `lentes.json` (chave
   `ancoras`) até clique direito / `trocar soltar`.
 - O visualizador grava `area.json` (a área do vídeo: a marcada com `V` ou a achada sem barras) em `$XDG_RUNTIME_DIR/parede` e o detector mede as cores só

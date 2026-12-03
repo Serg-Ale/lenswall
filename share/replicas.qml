@@ -499,7 +499,7 @@ Window {
 
     // âncoras: a parede previsível e justa. 6 lentes IGUAIS (mesmo tamanho, a proporção exata do vídeo, quadro inteiro), uma por família de cor (OKLCH,
     // parede-rosto), empilhadas na ordem padrão (a sua, se você trocou). Cada uma tem ao lado uma coluna com o nome, a % do vídeo, uma barra e o
-    // MAPA de onde a cor mora (grade 16×9). Nada na estrutura depende do conteúdo: só os números e o mapa mudam. Cor ausente escurece, não some.
+    // MAPA de onde a cor mora (grade 16×9). Nada na estrutura depende do conteúdo: só os números e o mapa mudam. Toda lente fica sempre com opacidade total, mesmo com a cor ausente (decisão do dono: nada de escurecer nem desativar).
     property var familias: null      // {a, mapa} do parede-rosto: área e mapa de cada família
     property string famJson: ""
     property var ancorasManual: null // disposição fixada pelo usuário: as 6 famílias de cima para baixo; null = a ordem padrão
@@ -509,8 +509,6 @@ Window {
     readonly property var famMatiz: [28, 85, 145, 200, 255, 322].map(function (g) { return g / 360; })
     readonly property var famMeia: [22, 35, 30, 22, 33, 40].map(function (g) { return g / 360; })
     readonly property var famCor: ["#e5484d", "#f5a524", "#46c35f", "#22c5d6", "#3b82f6", "#a855f7"]  // a cor do nome, da barra e do mapa
-    // quais famílias quase não aparecem agora ("1" = ausente): uma string, para só mexer nas lentes quando algo cruza o limite
-    readonly property string famAusentes: familias ? familias.a.map(function (a) { return a < 0.01 ? "1" : "0"; }).join("") : "000000"
     // a ordem padrão, de cima para baixo (índices de famNomes): ciano, azul, roxo, verde, vermelho, laranja. Em cima o olhar pouco usado, onde ficam as cores mais
     // raras (ciano ficou cinza 47% do tempo); azul e roxo sobem juntos nos vídeos medidos, então ficam vizinhos. Embaixo, no ponto doce, as mais constantes
     // (vermelho e laranja, presentes >95% do tempo e que também sobem juntas). O verde separa o bloco frio do quente (ele se exclui com o vermelho).
@@ -536,7 +534,7 @@ Window {
     function montarAncoras() {
         var g = gap, G = geoAncoras, t = telaAncoras(), out = [];
         t.forEach(function (i, k) {
-            var cl = celula(g / 2, k * G.h + g / 2, G.w - g, G.h - g, cobrir(G.w - g, G.h - g, 1, 0.5, 0.5), famNomes[i], famAusentes.charAt(i) === "1" ? 0.45 : 1,
+            var cl = celula(g / 2, k * G.h + g / 2, G.w - g, G.h - g, cobrir(G.w - g, G.h - g, 1, 0.5, 0.5), famNomes[i], 1,
                             {ok: true, sat: -1, contraste: 0.1, matiz: famMatiz[i], tol: famMeia[i] * 1.5});
             cl.familia = i;
             out.push(cl);
