@@ -39,7 +39,7 @@ O layout `âncoras` já segue a regra: nada na estrutura depende do conteúdo.
 ## Espaço de cor, âncoras e medições (dez/2026)
 
 - O filtro (`share/cor.frag`) tem dois espaços, escolhidos por `ok: true` no objeto do filtro (uniform `espaco`): **OKLCH** (matiz + croma, porta de
-  croma 0,04–0,09) em `âncoras` e nos filtros "só vermelho/azul/verde/personalizado"; **HSV** (legado) em `tricromia`, `espectro` e no que sobrou.
+  croma 0,03–0,07, ajustada em dez/2026 depois de medir ~1,7 de 6 lentes cinza com 0,04–0,09) em `âncoras` e nos filtros "só vermelho/azul/verde/personalizado"; **HSV** (legado) em `tricromia`, `espectro` e no que sobrou.
   Migrar o resto é pendência. Motivo da troca: a saturação HSV dispara em pixel quase preto (27% do que o detector contava como "cor" era escuro)
   e trata pele pastel de forma irregular. Recompile o shader com `/usr/lib/qt6/bin/qsb --qt6 -o share/cor.frag.qsb share/cor.frag`.
 - As famílias de cor de `âncoras` vivem em dois lugares que precisam bater: `FAMILIAS` em `bin/parede-rosto` e `famMatiz/famMeia` no QML (um teste confere

@@ -62,7 +62,7 @@ RANKING_FIEL = 0.25    # vantagem (até 25%) de quem já estava bem colocado: a 
 COR_UNIFORME = 0.2     # mistura com faixas iguais: nenhuma lente fica estreita demais (mínimo 1/5 de uma faixa igual)
 # famílias de cor FIXAS (layout âncoras): sempre as mesmas 6, cada uma com o seu lugar; só o tamanho muda, devagar, com a área média de minutos
 FAMILIAS = [("vermelho", 28, 22), ("laranja", 85, 35), ("verde", 145, 30), ("ciano", 200, 22), ("azul", 255, 33), ("roxo", 322, 40)]  # nome, matiz OKLCH (graus), meia largura
-FAM_CROMA = (0.04, 0.09)  # porta suave de croma OKLCH: abaixo do 1º é cinza (pele pastel e pixel quase preto não contam), acima do 2º é cor cheia
+FAM_CROMA = (0.03, 0.07)  # porta suave de croma OKLCH: abaixo do 1º é cinza (pixel quase preto não conta), acima do 2º é cor cheia. Era 0,04–0,09: deixava ~1,7 de 6 lentes cinza
 FAM_TOL = 1.5             # o filtro mantém a cor cheia até 0,6×tol e a solta em tol, com tol = FAM_TOL × meia largura (igual ao cor.frag)
 FAM_TAU_S = 3.0           # constante de tempo da área e do mapa de cada família: acompanham a cena sem tremer (a estrutura do layout nem depende deles)
 FAM_GRADE = (16, 9)       # o mapa de onde a cor mora: grade 16×9 do vídeo, com o peso médio da família em cada célula

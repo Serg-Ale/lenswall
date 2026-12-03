@@ -46,7 +46,7 @@ void main() {
         if (espaco > 0.5) {
             vec2 ch = oklchDe(rgb);
             d = abs(ch.y - matiz);
-            porta = smoothstep(0.04, 0.09, ch.x);  // a mesma porta de croma do detector (FAM_CROMA)
+            porta = smoothstep(0.03, 0.07, ch.x);  // a mesma porta de croma do detector (FAM_CROMA)
         } else {
             float mx = max(rgb.r, max(rgb.g, rgb.b)), s = mx > 0.0 ? (mx - min(rgb.r, min(rgb.g, rgb.b))) / mx : 0.0;
             d = abs(matizDe(rgb) - matiz);

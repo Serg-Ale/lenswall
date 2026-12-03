@@ -402,8 +402,8 @@ class Oklch(unittest.TestCase):
 
     def test_pixel_quase_preto_com_saturacao_hsv_alta_nao_conta_como_cor(self):
         m = carregar()
-        c, _ = self.pixel((0, 0, 15))  # vermelho quase preto: s=1 no HSV (conta como cor no detector antigo)
-        self.assertLess(c, m.FAM_CROMA[0] + 0.01)
+        c, _ = self.pixel((0, 0, 8))  # vermelho quase preto: s=1 no HSV (conta como cor no detector antigo), croma OKLCH minúsculo
+        self.assertLess(float(m._suave(*m.FAM_CROMA, c)), 0.05)  # a porta de croma o deixa de fora (peso < 5%)
 
     def test_pele_pastel_pesa_menos_que_vermelho_vivo(self):
         m = carregar()
@@ -411,7 +411,7 @@ class Oklch(unittest.TestCase):
         vivo = np.full((20, 20, 3), (0, 0, 220), dtype=np.uint8)
         ap, _ = m.medir_familias(np.hstack([pele, vivo]))
         self.assertGreater(ap[0], 0.4)          # só o lado vivo (metade do quadro) é vermelho cheio
-        self.assertLess(ap[1], 0.25)            # a pele não vira uma lente laranja cheia
+        self.assertLess(ap[1], ap[0] * 0.8)     # a pele pastel conta, mas menos que o vermelho vivo
 
     def test_o_qml_usa_as_mesmas_familias_do_detector(self):
         m = carregar()
