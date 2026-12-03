@@ -31,17 +31,32 @@ case "${1:-}" in
     replicas)  # captura a janela do Zen e mostra réplicas dela no vertical; `parede replicas parar` encerra
         case "${2:-}" in
             parar) systemctl --user stop parede-replicas.service; exit 0 ;;
-            layout) printf '{"layout": %d, "t": %s}' "$(( ${3:?uso: parede replicas layout 1-5} - 1 ))" "$(date +%s%N)" > "$HOME/.local/state/parede/controle.json"; exit 0 ;;
+            layout) printf '{"layout": %d, "t": %s}' "$(( ${3:?uso: parede replicas layout 1-8} - 1 ))" "$(date +%s%N)" > "$HOME/.local/state/parede/controle.json"; exit 0 ;;
             perfil)  # parede replicas perfil apresentador|jogo|codigo|filme
                 printf '{"perfil": "%s", "t": %s}' "${3:?apresentador|jogo|codigo|filme}" "$(date +%s%N)" > "$HOME/.local/state/parede/controle.json"; exit 0 ;;
             cru|pecas|editar|rotulos|auto|texto|painel)  # cada um aceita true|false
                 printf '{"%s": %s, "t": %s}' "$2" "${3:-true}" "$(date +%s%N)" > "$HOME/.local/state/parede/controle.json"; exit 0 ;;
+            filtro)  # parede replicas filtro 0..13 | manter #rrggbb (só essa cor colorida) | tinta #rrggbb (tudo nessa cor)
+                case "${3:?uso: parede replicas filtro 0-13|manter #rrggbb|tinta #rrggbb}" in
+                    manter|tinta)
+                        [[ "${4:-}" =~ ^#[0-9a-fA-F]{6}$ ]] || { echo "cor no formato #rrggbb" >&2; exit 2; }
+                        printf '{"filtroCor": {"modo": "%s", "cor": "%s"}, "t": %s}' "$3" "$4" "$(date +%s%N)" > "$HOME/.local/state/parede/controle.json" ;;
+                    *)  printf '{"filtro": %d, "t": %s}' "$3" "$(date +%s%N)" > "$HOME/.local/state/parede/controle.json" ;;
+                esac; exit 0 ;;
+            cores)  # parede replicas cores fixas|adaptativas : espectro com 12 cores fixas (padrão) ou que seguem a cena
+                v=true; [ "${3:-fixas}" = adaptativas ] && v=false
+                printf '{"coresFixas": %s, "t": %s}' "$v" "$(date +%s%N)" > "$HOME/.local/state/parede/controle.json"; exit 0 ;;
+            promover)  # parede replicas promover 0..11 | soltar : o clique do espectro (sobe a lente dessa faixa; solta todas)
+                if [ "${3:-}" = soltar ]; then printf '{"soltar": true, "t": %s}' "$(date +%s%N)"
+                else printf '{"promover": %d, "t": %s}' "${3:?uso: parede replicas promover 0-11|soltar}" "$(date +%s%N)"; fi > "$HOME/.local/state/parede/controle.json"; exit 0 ;;
             lente)  # parede replicas lente rosto|texto|l1|l2|l3 sx sy sw sh   (frações 0..1 do vídeo; para o slot `video`, da janela)
                 printf '{"marcar": {"slot": "%s", "sx": %s, "sy": %s, "sw": %s, "sh": %s}, "t": %s}' "${3:?slot}" "${4:?sx}" "${5:?sy}" "${6:?sw}" "${7:?sh}" "$(date +%s%N)" > "$HOME/.local/state/parede/controle.json"; exit 0 ;;
+            medir)  # parede replicas medir <rótulo> : grava o histograma de matiz (5 em 5 s) com esse rótulo; `medir parar` encerra; log em ~/.local/state/parede/matiz.jsonl
+                if [ "${3:-}" = parar ]; then rm -f "$HOME/.local/state/parede/medir-matiz"; else printf '%s' "${3:?uso: parede replicas medir <rótulo>|parar}" > "$HOME/.local/state/parede/medir-matiz"; fi; exit 0 ;;
             escolher)  # esquece a janela capturada: o KDE pergunta de novo (ex.: para capturar o Stremio)
                 systemctl --user stop parede-replicas.service 2>/dev/null; rm -f "$HOME/.local/state/parede/restore-token" ;;
         esac
-        exec systemd-run --user --collect --quiet --unit=parede-replicas --setenv=PATH="$PATH" "$HOME/.local/bin/parede-captura" ;;
+        exec systemd-run --user --collect --quiet --property=Restart=on-failure --property=RestartSec=2 --unit=parede-replicas --setenv=PATH="$PATH" "$HOME/.local/bin/parede-captura" ;;
     fechar)
         for s in "$dir"/*.sock; do [ -S "$s" ] && enviar "$s" '{"command":["quit"]}'; done ;;
     *)

@@ -77,10 +77,12 @@ def main():
     os.makedirs(os.path.join(os.environ.get("XDG_RUNTIME_DIR", f"/run/user/{os.getuid()}"), "parede"), exist_ok=True)
     rosto = subprocess.Popen([os.path.expanduser("~/.local/bin/parede-rosto")])  # lê a miniatura que o visualizador salva
     try:
-        subprocess.run(["qml6", QML], env=env, pass_fds=[fd])
+        saida = subprocess.run(["qml6", QML], env=env, pass_fds=[fd]).returncode
     finally:
         rosto.terminate()
         dbus.Interface(bus.get_object(f"{PORTAL}.Desktop", sessao), f"{PORTAL}.Session").Close()
+    if saida != 0:  # o visualizador caiu (o EGL_BAD_ALLOC do KPipeWire acontece de vez em quando): sair com erro faz o systemd religar
+        sys.exit(1)
 
 
 main()

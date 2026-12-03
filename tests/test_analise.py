@@ -5,7 +5,9 @@ Rodam sem o modelo YuNet, sem PipeWire e sem tesseract: só a lógica pura. Prec
 """
 import importlib.machinery
 import importlib.util
+import json
 import os
+import re
 import unittest
 
 import numpy as np
@@ -168,6 +170,281 @@ class Movimento(unittest.TestCase):
         achou = m.E["acao"]
         self.assertIsNotNone(achou)
         self.assertGreater(achou[0], 0.45)  # a caixa está na direita, longe da câmera
+
+
+class Cortes(unittest.TestCase):
+    def cena(self, valor):
+        return np.full((45, 80), valor, dtype=np.uint8)
+
+    def test_tres_cortes_em_30s_ligam_o_cinema_e_um_minuto_parado_desliga(self):
+        m, t = carregar(), 1000.0
+        for k in range(4):  # claro, escuro, claro, escuro: três cortes
+            t += 2
+            m.registrar_cortes(self.cena(220 if k % 2 == 0 else 20), t)
+        self.assertTrue(m.E["cinema"])
+        for _ in range(40):  # 80 s sem corte
+            t += 2
+            m.registrar_cortes(self.cena(20), t)
+        self.assertFalse(m.E["cinema"])
+
+    def test_cada_corte_incrementa_o_contador_da_cena(self):
+        m, t = carregar(), 1000.0
+        m.registrar_cortes(self.cena(220), t)
+        m.registrar_cortes(self.cena(20), t + 2)
+        m.registrar_cortes(self.cena(220), t + 4)
+        self.assertEqual(m.E["n_cortes"], 2)
+
+    def test_movimento_normal_nao_e_corte(self):
+        m, t = carregar(), 1000.0
+        for k in range(60):
+            t += 0.4
+            m.registrar_cortes(self.cena(100 + (k % 3) * 4), t)
+        self.assertFalse(m.E["cinema"])
+        self.assertEqual(m.E["cortes"], [])
+
+    def test_corte_esquece_rostos_e_camera(self):
+        m = carregar()
+        m.E["cam"], m.E["acao"], m.E["principal"] = np.zeros(4), np.zeros(4), {"v": None}
+        m.esquecer_plano()
+        self.assertIsNone(m.E["cam"])
+        self.assertIsNone(m.E["acao"])
+        self.assertIsNone(m.E["principal"])
+
+
+class BarrasPretas(unittest.TestCase):
+    def quadro(self, topo=0, base=0, esq=0, dir_=0, H=270, W=480):
+        q = (np.random.default_rng(1).random((H, W)) * 200 + 40).astype(np.uint8)
+        q[:topo], q[H - base:], q[:, :esq], q[:, W - dir_:] = 0, 0, 0, 0
+        return q
+
+    def rodar(self, q, n=20):
+        m = carregar()
+        for _ in range(n):
+            m.achar_video(q)
+        return m.E["video"]
+
+    def test_letterbox_vira_o_retangulo_do_vídeo(self):
+        v = self.rodar(self.quadro(topo=34, base=34))
+        self.assertAlmostEqual(v[1], 34 / 270, places=2)
+        self.assertAlmostEqual(v[3], (270 - 68) / 270, places=2)
+        self.assertAlmostEqual(v[0], 0, places=2)
+
+    def test_pillarbox_tambem(self):
+        v = self.rodar(self.quadro(esq=60, dir_=60))
+        self.assertAlmostEqual(v[0], 60 / 480, places=2)
+        self.assertAlmostEqual(v[2], 360 / 480, places=2)
+
+    def test_sem_barras_nao_corta(self):
+        self.assertIsNone(self.rodar(self.quadro()))
+
+    def test_nos_primeiros_quadros_nao_confia(self):
+        self.assertIsNone(self.rodar(self.quadro(topo=34, base=34), n=5))
+
+    def test_fade_para_preto_nao_vira_um_video_minusculo(self):
+        m = carregar()
+        for _ in range(20):
+            m.achar_video(self.quadro(topo=34, base=34))
+        antes = m.E["video"].copy()
+        for _ in range(200):  # tudo preto por muito tempo
+            m.achar_video(self.quadro(topo=270))
+        self.assertTrue(np.allclose(m.E["video"], antes))
+
+
+class Espectro(unittest.TestCase):
+    def test_matizes_uniformes_dao_faixas_iguais(self):
+        m = carregar()
+        faixas = m.bandas_de(np.ones(180) / 180)
+        self.assertEqual(len(faixas), 12)
+        for ini, larg in faixas:
+            self.assertAlmostEqual(larg, 1 / 12, places=3)
+
+    def test_cor_concentrada_leva_todas_as_faixas_para_perto_dela(self):
+        m = carregar()
+        hist = np.zeros(180)
+        hist[100:115] = 1  # só tons de azul-roxo (matiz ~0,55-0,64)
+        hist /= hist.sum()
+        faixas = m.bandas_de(hist)
+        # 80% da divisão segue os pixels e 20% é uniforme: as 12 faixas ficam juntas numa região de ~60° em volta do azul
+        # (e não espalhadas pela roda inteira), cada uma com largura útil
+        self.assertTrue(all(0.40 <= ini <= 0.75 for ini, _ in faixas))
+        self.assertGreaterEqual(sum(1 for ini, _ in faixas if 0.5 <= ini <= 0.66), 6)
+        self.assertTrue(all(larg > 0.015 for ini, larg in faixas))
+        self.assertLess(max(l for _, l in faixas), 0.1)  # nenhuma faixa engole a roda vazia
+
+    def test_quadro_sem_cor_nao_tem_espectro(self):
+        m = carregar()
+        m.repartir_espectro(np.full((90, 160, 3), 128, dtype=np.uint8))
+        self.assertIsNone(m.E["espectro"])
+
+    def test_quadro_metade_vermelho_metade_azul_reparte_so_entre_os_dois(self):
+        m = carregar()
+        q = np.zeros((90, 160, 3), dtype=np.uint8)
+        q[:, :80] = (0, 0, 220)   # BGR: vermelho
+        q[:, 80:] = (220, 0, 0)   # azul
+        m.repartir_espectro(q)
+        faixas = [[f["i"], f["l"]] for f in m.E["espectro"]]
+        self.assertEqual(len(faixas), 12)
+        # cada faixa inicia perto do vermelho (0) ou do azul (0,667), ou no vazio entre eles (mistura uniforme), mas há faixas nos dois
+        perto = lambda ini, alvo: min(abs(ini - alvo), 1 - abs(ini - alvo)) < 0.06
+        self.assertTrue(any(perto(i, 0.0) for i, _ in faixas))
+        self.assertTrue(any(perto(i, 0.667) for i, _ in faixas))
+
+
+class FamiliasFixas(unittest.TestCase):
+    def quadro(self):
+        q = np.zeros((90, 160, 3), dtype=np.uint8)
+        q[10:40, 8:48] = (0, 0, 220)      # vermelho no canto superior esquerdo
+        q[55:85, 112:152] = (220, 0, 0)   # azul no canto inferior direito
+        return q
+
+    def test_cada_familia_tem_a_caixa_do_lugar_onde_esta(self):
+        m = carregar()
+        areas, caixas = m.medir_familias(self.quadro())
+        x, y, w, h = caixas[0]  # vermelho
+        self.assertLess(x + w / 2, 0.4)
+        self.assertLess(y + h / 2, 0.4)
+        x, y, w, h = caixas[4]  # azul
+        self.assertGreater(x + w / 2, 0.6)
+        self.assertGreater(y + h / 2, 0.6)
+        self.assertIsNone(caixas[2])  # sem verde
+        self.assertAlmostEqual(float(areas[0]), 30 * 40 / (90 * 160), places=2)
+
+    def test_quadro_sem_cor_nao_mede_nada(self):
+        m = carregar()
+        self.assertIsNone(m.medir_familias(np.full((90, 160, 3), 128, dtype=np.uint8)))
+
+    def alimentar(self, m, areas, de, ate, passo=0.5):
+        t = de
+        while t < ate:
+            m.atualizar_familias((np.array(areas), [[0.1, 0.1, 0.3, 0.3]] * 6), t)
+            t += passo
+
+    def test_a_ordem_inicial_segue_a_area(self):
+        m = carregar()
+        self.alimentar(m, [0.05, 0.2, 0.01, 0.0, 0.3, 0.02], 0, 1)
+        self.assertEqual(m.E["fam"]["ordem"][:3], [4, 1, 0])
+
+    def test_pico_curto_de_outra_cor_nao_troca_o_ranking(self):
+        m = carregar()
+        self.alimentar(m, [0.3, 0.1, 0.05, 0.02, 0.02, 0.02], 0, 120)
+        antes = list(m.E["fam"]["ordem"])
+        self.alimentar(m, [0.0, 0.6, 0.05, 0.02, 0.02, 0.02], 120, 180)  # 1 min de uma cena toda da 2ª cor
+        self.assertEqual(m.E["fam"]["ordem"], antes)
+
+    def test_mudanca_duradoura_de_cor_vira_a_dominante(self):
+        m = carregar()
+        self.alimentar(m, [0.3, 0.1, 0.05, 0.02, 0.02, 0.02], 0, 120)
+        self.alimentar(m, [0.0, 0.6, 0.05, 0.02, 0.02, 0.02], 120, 900)  # o vídeo virou outro (minutos de outra cor)
+        self.assertEqual(m.E["fam"]["ordem"][0], 1)
+
+    def test_quadro_sem_cor_nao_mexe_na_media(self):
+        m = carregar()
+        self.alimentar(m, [0.3, 0.1, 0.05, 0.02, 0.02, 0.02], 0, 20)
+        a = m.E["fam"]["a"].copy()
+        m.atualizar_familias(None, 25)
+        self.assertTrue(np.array_equal(a, m.E["fam"]["a"]))
+
+
+class MedicaoDeMatiz(unittest.TestCase):
+    def setUp(self):
+        import tempfile
+        self.d = tempfile.mkdtemp()
+        self.m = carregar()
+        self.m.MEDIR_ARQ, self.m.MEDIR_LOG = os.path.join(self.d, "medir"), os.path.join(self.d, "log.jsonl")
+        self.q = np.zeros((90, 160, 3), dtype=np.uint8)
+        self.q[:, :80] = (0, 0, 220)  # metade vermelha
+
+    def linhas(self):
+        if not os.path.exists(self.m.MEDIR_LOG):
+            return []
+        with open(self.m.MEDIR_LOG) as f:
+            return [json.loads(l) for l in f]
+
+    def test_sem_o_arquivo_gatilho_nao_grava_nada(self):
+        self.m.medir_matiz(self.q, 100.0)
+        self.assertEqual(self.linhas(), [])
+
+    def test_com_o_gatilho_grava_o_rotulo_e_o_histograma_a_cada_5s(self):
+        with open(self.m.MEDIR_ARQ, "w") as f:
+            f.write("filme")
+        self.m.medir_matiz(self.q, 100.0)
+        self.m.medir_matiz(self.q, 102.0)  # cedo demais
+        self.m.medir_matiz(self.q, 106.0)
+        ls = self.linhas()
+        self.assertEqual(len(ls), 2)
+        self.assertEqual(ls[0]["rotulo"], "filme")
+        self.assertAlmostEqual(ls[0]["cor"], 0.5, places=2)
+        self.assertAlmostEqual(sum(ls[0]["h"]), 0.5, places=2)
+        self.assertAlmostEqual(ls[0]["h"][0], 0.5, places=2)  # vermelho: caixa de 0-10°
+
+
+class Oklch(unittest.TestCase):
+    def pixel(self, bgr):
+        m = carregar()
+        c, h = m.oklch(np.array([[bgr]], dtype=np.uint8))
+        return float(c[0, 0]), float(h[0, 0]) * 360
+
+    def test_matizes_conhecidos_do_oklch(self):
+        for bgr, graus in (((0, 0, 255), 29.2), ((0, 255, 0), 142.5), ((255, 0, 0), 264.1), ((0, 255, 255), 109.8)):  # vermelho, verde, azul, amarelo
+            self.assertAlmostEqual(self.pixel(bgr)[1], graus, delta=1.0)
+
+    def test_cinza_nao_tem_croma(self):
+        self.assertLess(self.pixel((128, 128, 128))[0], 0.01)
+
+    def test_pixel_quase_preto_com_saturacao_hsv_alta_nao_conta_como_cor(self):
+        m = carregar()
+        c, _ = self.pixel((0, 0, 15))  # vermelho quase preto: s=1 no HSV (conta como cor no detector antigo)
+        self.assertLess(c, m.FAM_CROMA[0] + 0.01)
+
+    def test_pele_pastel_pesa_menos_que_vermelho_vivo(self):
+        m = carregar()
+        pele = np.full((20, 20, 3), (150, 175, 215), dtype=np.uint8)  # BGR de uma pele clara
+        vivo = np.full((20, 20, 3), (0, 0, 220), dtype=np.uint8)
+        ap, _ = m.medir_familias(np.hstack([pele, vivo]))
+        self.assertGreater(ap[0], 0.4)          # só o lado vivo (metade do quadro) é vermelho cheio
+        self.assertLess(ap[1], 0.25)            # a pele não vira uma lente laranja cheia
+
+    def test_o_qml_usa_as_mesmas_familias_do_detector(self):
+        m = carregar()
+        qml = open(os.path.join(os.path.dirname(__file__), "..", "share", "replicas.qml"), encoding="utf-8").read()
+        for chave, idx in (("famMatiz", 1), ("famMeia", 2)):
+            achado = re.search(chave + r": \[([\d,\s]+)\]", qml)
+            self.assertIsNotNone(achado, chave)
+            self.assertEqual([int(v) for v in achado.group(1).split(",")], [f[idx] for f in m.FAMILIAS], chave)
+
+
+class TamanhosDoEspectro(unittest.TestCase):
+    def test_a_contagem_de_tamanhos_e_sempre_2_2_4_4(self):
+        m = carregar()
+        tam, _ = m.classes_de(np.random.default_rng(3).random(12))
+        self.assertEqual(sorted(tam), [0, 0, 1, 1, 2, 2, 2, 2, 3, 3, 3, 3])
+
+    def test_mais_area_colorida_fica_maior(self):
+        m = carregar()
+        areas = np.zeros(12)
+        areas[7], areas[2] = 0.5, 0.3
+        tam, _ = m.classes_de(areas)
+        self.assertEqual(tam[7], 0)
+        self.assertEqual(tam[2], 0)
+
+    def test_diferenca_pequena_nao_troca_o_tamanho(self):
+        m = carregar()
+        areas = np.linspace(0.12, 0.01, 12)  # a faixa 0 lidera
+        _, rank = m.classes_de(areas)
+        areas2 = areas.copy()
+        areas2[0], areas2[1] = areas[1] * 0.97, areas[0] * 0.97  # a 1 passa a 0 por 3% de diferença
+        tam, _ = m.classes_de(areas2, rank)
+        self.assertEqual(tam[0], 0)  # a 0 mantém o tamanho (vantagem de quem já liderava)
+
+    def test_area_de_cada_faixa_conta_os_pixels_dela(self):
+        m = carregar()
+        q = np.zeros((90, 160, 3), dtype=np.uint8)
+        q[:, :120] = (0, 0, 220)  # 75% vermelho
+        q[:, 120:] = (220, 0, 0)  # 25% azul
+        m.repartir_espectro(q)
+        self.assertEqual(sorted(f["tam"] for f in m.E["espectro"]), [0, 0, 1, 1, 2, 2, 2, 2, 3, 3, 3, 3])
+        self.assertAlmostEqual(float(m.E["areas"].sum()), 1.0, places=2)
+        self.assertGreater(float(m.E["areas"].max()), 0.7)
 
 
 if __name__ == "__main__":

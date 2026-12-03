@@ -11,6 +11,15 @@ Tudo em frações da janela capturada (0..1); o visualizador converte para o ví
   cam    retângulo da câmera quando o rosto principal é pequeno (câmera num canto do jogo); null se ele ocupa o quadro.
          Bordas acumuladas ao longo do tempo: a borda de uma câmera sobreposta fica sempre no mesmo lugar, as do jogo não.
   acao   retângulo onde há MOVIMENTO no jogo (diferença entre quadros, sem a câmera nem o texto); null se parado
+  cinema true quando a imagem tem cortes de cena em ritmo de filme/série/desenho: aí rosto, cam e acao NÃO são
+         calculados (cada plano traria um "rosto" e um "movimento" novos, e as lentes ficariam pulando)
+  espectro as 12 faixas do círculo de cores, cada uma {i: início, l: largura, tam: 0..3} (frações): peso parecido por faixa,
+         então toda lente tem o que mostrar e, juntas, refazem o quadro. "tam" é o tamanho da lente pela área colorida da
+         faixa: 0 = grande (2 lentes), 1 = média-grande (2), 2 = média (4), 3 = pequena (4); null se quase não há cor
+  familias as 6 famílias de cor FIXAS (FAMILIAS, nesta ordem) do layout âncoras: {ordem: índices do maior para o menor, a: área média, onde: caixa [x,y,w,h] ou null}.
+         Médias de dezenas de segundos e ranking com histerese: não reiniciam nos cortes de cena, para a parede não ficar trocando
+  cena   contador de cortes de cena: muda a cada corte (o visualizador solta as lentes que o usuário fixou)
+  video  retângulo do vídeo sem as barras pretas (letterbox/pillarbox), em frações da janela; null se não há barras
   texto  até 3 blocos de texto (legenda, slide, terminal). A faixa de baixo, onde moram as legendas, é lida a cada
          ~1 s; o quadro todo a cada ~4 s. Um bloco sumido fica por 4 s (legenda pisca entre uma fala e outra).
 Não toca no PipeWire: dividir a conexão com o visualizador derrubava a imagem.
@@ -36,10 +45,35 @@ BORDAS_MINIMAS = 12    # quadros de bordas acumulados (~5 s) antes de confiar ne
 TROCA_S = 8.0          # outra trilha só toma o lugar da principal se for mais velha que ela por tanto
 TEXTO_FAIXA_S, TEXTO_TUDO_S, TEXTO_SEGURA_S = 1.0, 4.0, 4.0
 FAIXA_BAIXO = 0.62     # a legenda mora do 62% de altura para baixo
+CORTE_DIFERENCA = 28.0  # diferença média (0-255, miniatura) entre dois quadros seguidos para contar como corte de cena
+CINEMA_CORTES, CINEMA_JANELA_S, CINEMA_SAI_S = 3, 30.0, 60.0  # 3 cortes em 30 s entra em "cinema"; 60 s sem corte sai
+BARRA_ESCURA = 10.0    # linha/coluna cuja média+desvio (o maior dos últimos ~10 s) fica abaixo disto é barra preta
+BARRA_QUADROS = 12     # quadros vistos (~5 s) antes de confiar nas barras
+BARRA_MINIMA = 0.015   # barra menor que 1,5% do quadro é ruído de borda, não letterbox
+BANDAS = 12            # faixas do espectro (o layout "espectro" do visualizador tem 12 lentes)
+COR_SAT_MIN, COR_VAL_MIN = 30, 25  # (0-255) abaixo disto o pixel é cinza/preto/branco: não tem matiz para repartir
+COR_MINIMA = 0.01      # fração do quadro com cor; abaixo disto não há o que repartir
+COR_SUAVIZA = 0.3      # peso do quadro novo no histograma de matizes (a divisão não pode tremer)
+COR_PESO = 0.5         # expoente do peso de cada matiz: <1 faz uma cor pequena (um punho ciano) pesar quase como o fundo vermelho
+TAMANHOS = [0, 0, 1, 1, 2, 2, 2, 2, 3, 3, 3, 3]  # tamanho de cada posição do ranking de área: 2 grandes, 2 médias-grandes, 4 médias, 4 pequenas
+AREA_SUAVIZA = 0.2     # peso da área medida no quadro novo
+RANKING_FIEL = 0.25    # vantagem (até 25%) de quem já estava bem colocado: a lente não troca de tamanho por uma diferença pequena
+COR_UNIFORME = 0.2     # mistura com faixas iguais: nenhuma lente fica estreita demais (mínimo 1/5 de uma faixa igual)
+# famílias de cor FIXAS (layout âncoras): sempre as mesmas 6, cada uma com o seu lugar; só o tamanho muda, devagar, com a área média de minutos
+FAMILIAS = [("vermelho", 28, 22), ("laranja", 85, 35), ("verde", 145, 30), ("ciano", 200, 22), ("azul", 255, 33), ("roxo", 322, 40)]  # nome, matiz OKLCH (graus), meia largura
+FAM_CROMA = (0.04, 0.09)  # porta suave de croma OKLCH: abaixo do 1º é cinza (pele pastel e pixel quase preto não contam), acima do 2º é cor cheia
+FAM_TOL = 1.5             # o filtro mantém a cor cheia até 0,6×tol e a solta em tol, com tol = FAM_TOL × meia largura (igual ao cor.frag)
+FAM_TAU_AREA_S = 120.0  # constante de tempo da área média de cada família: o tamanho reflete o vídeo, não a cena (medido em 10 min de vídeos variados)
+FAM_TAU_ONDE_S = 8.0   # idem para a caixa de onde a cor mora (o contorno não pula)
+FAM_TROCA_MARGEM = 1.7   # a vizinha precisa ter 70% mais área média que quem está na frente do ranking...
+FAM_TROCA_S = 90.0       # ...por 90 s seguidos para as duas trocarem de tamanho (a 25 s/35%/20 s trocava ~2 vezes por minuto)
+FAM_AQUECE_S = 30.0      # nos primeiros segundos o ranking se ajusta livre (ainda não há média)
+FAM_PONTA, FAM_MARGEM, FAM_MINIMA = 6, 0.04, 0.12  # percentil cortado de cada ponta da caixa, folga e lado mínimo (frações do quadro)
+VIDEO_MINIMO = 0.3     # um vídeo achado menor que isto da janela é fade para preto, não o vídeo
 
 detector = None  # criado em main(): importar este arquivo (nos testes) não exige o modelo
 E = {"n_bordas": 0, "tam": None, "mtime": 0.0, "gmtime": 0.0, "trilhas": [], "principal": None, "ax": None, "ay": None, "cam": None,
-     "cantos": {}, "prev": None, "mov": None, "acao": None, "acao_ult": 0.0, "texto": [], "faixa_em": 0.0, "tudo_em": 0.0, "gravado": None, "gravou_em": 0.0}
+     "cantos": {}, "cena": None, "n_cortes": 0, "hist": None, "espectro": None, "areas": None, "rank": None, "fam": None, "medir_em": 0.0, "cortes": [], "cinema": False, "lmax": None, "cmax": None, "n_video": 0, "video": None, "prev": None, "mov": None, "acao": None, "acao_ult": 0.0, "texto": [], "faixa_em": 0.0, "tudo_em": 0.0, "gravado": None, "gravou_em": 0.0}
 
 
 def gravar(dados):
@@ -51,6 +85,236 @@ def gravar(dados):
         f.write(texto)
     os.replace(tmp, SAIDA)
     E["gravado"], E["gravou_em"] = texto, time.time()
+
+
+# ---------- cortes de cena ----------
+def registrar_cortes(cena, agora):
+    """cena: miniatura cinza e borrada do quadro. Devolve True se este quadro é um corte de cena. Atualiza E["cinema"]:
+    cortes em ritmo de filme ligam; um minuto sem corte desliga (um streamer não corta, e a câmera dele vale)."""
+    ant, E["cena"] = E["cena"], cena
+    corte = ant is not None and ant.shape == cena.shape and float(cv2.absdiff(ant, cena).mean()) > CORTE_DIFERENCA
+    if corte:
+        E["n_cortes"] += 1
+        E["cortes"].append(agora)
+    E["cortes"] = [t for t in E["cortes"] if agora - t < CINEMA_SAI_S]
+    if sum(1 for t in E["cortes"] if agora - t < CINEMA_JANELA_S) >= CINEMA_CORTES:
+        E["cinema"] = True
+    elif not E["cortes"]:
+        E["cinema"] = False
+    return corte
+
+
+def esquecer_plano():
+    """Um plano novo invalida o que se sabia do anterior: rostos, câmera, movimento e bordas acumuladas."""
+    E.update(trilhas=[], principal=None, cam=None, acao=None, prev=None, mov=None, ax=None, ay=None, n_bordas=0)
+
+
+# ---------- espectro ----------
+def bandas_de(hist, n=BANDAS):
+    """hist: matizes (180 caixas do OpenCV). n faixas [início, largura] do círculo, cada uma com 1/n dos pixels (misturado com
+    faixas iguais). A roda é cortada onde é mais vazia, para uma cor concentrada não ser partida ao meio pela costura."""
+    hist = hist ** COR_PESO
+    d = np.convolve(np.r_[hist[-3:], hist, hist[:3]], np.ones(7) / 7, "valid")
+    ini = int(np.argmin(d))
+    acum = np.cumsum(np.roll(hist, -ini))
+    alvo = np.arange(n + 1) / n
+    pos = np.interp(alvo * acum[-1], np.r_[0.0, acum], np.arange(len(hist) + 1)) / len(hist)
+    pos[-1] = (int(np.argmax(acum >= acum[-1] - 1e-12)) + 1) / len(hist)  # o fim das cores presentes (o interp iria até o fim da roda)
+    pos = (1 - COR_UNIFORME) * pos + COR_UNIFORME * alvo
+    return [[round(float((ini / len(hist) + pos[i]) % 1.0), 4), round(float(pos[i + 1] - pos[i]), 4)] for i in range(n)]
+
+
+def areas_das_faixas(h, colorido, faixas):
+    """Fração do quadro coberta pela cor de cada faixa (pixels coloridos cujo matiz cai nela)."""
+    fins = np.cumsum([l for _, l in faixas])
+    rel = (h.astype(np.float64) / 180.0 - faixas[0][0]) % 1.0  # posição de cada pixel contada a partir do início da 1ª faixa
+    banda = np.searchsorted(fins, rel, side="right")           # fins[-1] é o fim das cores presentes: depois dele, banda == len(faixas)
+    return np.bincount(banda[colorido], minlength=len(faixas) + 1)[:len(faixas)] / h.size
+
+
+def classes_de(areas, rank_ant=None):
+    """Ranking das faixas pela área (maior primeiro) -> tamanho de cada uma (TAMANHOS). Quem já estava bem colocado leva uma
+    vantagem, para o tamanho não oscilar por diferença pequena. Devolve (tamanhos por faixa, ranking por faixa)."""
+    n = len(areas)
+    bonus = np.ones(n) if rank_ant is None else 1 + RANKING_FIEL * (1 - np.asarray(rank_ant) / (n - 1))
+    ordem = np.argsort(-(np.asarray(areas) * bonus), kind="stable")
+    rank = np.empty(n, dtype=int)
+    rank[ordem] = np.arange(n)
+    return [TAMANHOS[r] for r in rank], rank
+
+
+def repartir_espectro(bgr):
+    h, s, v = cv2.split(cv2.cvtColor(bgr, cv2.COLOR_BGR2HSV))
+    colorido = (s > COR_SAT_MIN) & (v > COR_VAL_MIN)
+    if colorido.mean() < COR_MINIMA:
+        E["hist"] = E["espectro"] = E["areas"] = E["rank"] = None
+        return
+    hist = np.bincount(h[colorido].ravel(), minlength=180)[:180].astype(np.float64)
+    hist /= hist.sum()
+    E["hist"] = hist if E["hist"] is None else E["hist"] * (1 - COR_SUAVIZA) + hist * COR_SUAVIZA
+    faixas = bandas_de(E["hist"])
+    areas = areas_das_faixas(h, colorido, faixas)
+    E["areas"] = areas if E["areas"] is None else E["areas"] * (1 - AREA_SUAVIZA) + areas * AREA_SUAVIZA
+    tamanhos, E["rank"] = classes_de(E["areas"], E["rank"])
+    E["espectro"] = [{"i": f[0], "l": f[1], "tam": t} for f, t in zip(faixas, tamanhos)]
+
+
+# ---------- famílias de cor fixas (layout "âncoras") ----------
+def _suave(a, b, x):
+    t = np.clip((x - a) / (b - a), 0.0, 1.0)
+    return t * t * (3 - 2 * t)
+
+
+_SRGB_LIN = ((np.arange(256) / 255.0 + 0.055) / 1.055) ** 2.4
+_SRGB_LIN = np.where(np.arange(256) / 255.0 <= 0.04045, np.arange(256) / 255.0 / 12.92, _SRGB_LIN).astype(np.float32)
+
+
+def oklch(bgr):
+    """(croma, matiz em frações do círculo) OKLCH de cada pixel: o espaço do filtro (cor.frag com espaco = 1). O croma é perceptual:
+    pixel escuro ou pastel tem croma baixo, ao contrário da saturação HSV, que dispara em pixel quase preto."""
+    lin = _SRGB_LIN[bgr]
+    r, g, b = lin[..., 2], lin[..., 1], lin[..., 0]
+    l = np.cbrt(0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b)
+    m = np.cbrt(0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b)
+    s = np.cbrt(0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b)
+    a = 1.9779984951 * l - 2.4285922050 * m + 0.4505937099 * s
+    bb = 0.0259040371 * l + 0.7827717662 * m - 0.8086757660 * s
+    return np.hypot(a, bb), (np.arctan2(bb, a) / (2 * np.pi)) % 1.0
+
+
+def peso_familia(croma, matiz, centro_graus, meia_graus):
+    """Quanto cada pixel pertence à família (0..1): a mesma conta do shader, porta de croma × queda suave do matiz."""
+    d = np.abs(matiz - centro_graus / 360.0)
+    d = np.minimum(d, 1 - d)
+    tol = meia_graus / 360.0 * FAM_TOL
+    return _suave(*FAM_CROMA, croma) * (1 - _suave(tol * 0.6, tol, d))
+
+
+def medir_familias(bgr):
+    """(áreas, caixas) das famílias neste quadro: área = soma dos pesos / pixels (o que o filtro realmente mostra colorido); caixa = [x, y, w, h]
+    que cobre de FAM_PONTA% a 100-FAM_PONTA% dos pixels com peso > 0,5, com folga (None se quase não há pixel). None se o quadro quase não
+    tem cor (fade, preto e branco)."""
+    if bgr.shape[1] > 240:
+        bgr = cv2.resize(bgr, (240, max(round(bgr.shape[0] * 240 / bgr.shape[1]), 1)), interpolation=cv2.INTER_AREA)
+    croma, matiz = oklch(bgr)
+    if (croma > FAM_CROMA[1]).mean() < COR_MINIMA:
+        return None
+    alt, larg = croma.shape
+    areas, caixas = [], []
+    for _, centro, meia in FAMILIAS:
+        w = peso_familia(croma, matiz, centro, meia)
+        areas.append(float(w.mean()))
+        ys, xs = np.nonzero(w > 0.5)
+        if len(xs) < 8:
+            caixas.append(None)
+            continue
+        x0, x1 = np.percentile(xs, [FAM_PONTA, 100 - FAM_PONTA]) / larg
+        y0, y1 = np.percentile(ys, [FAM_PONTA, 100 - FAM_PONTA]) / alt
+        bw, bh = min(max(x1 - x0 + 2 * FAM_MARGEM, FAM_MINIMA), 1.0), min(max(y1 - y0 + 2 * FAM_MARGEM, FAM_MINIMA), 1.0)
+        caixas.append([min(max((x0 + x1) / 2 - bw / 2, 0.0), 1 - bw), min(max((y0 + y1) / 2 - bh / 2, 0.0), 1 - bh), bw, bh])
+    return np.array(areas), caixas
+
+
+def atualizar_familias(medida, agora):
+    """Média móvel (por tempo, não por quadro) da área e da caixa de cada família, e o ranking de tamanhos com histerese: duas famílias
+    vizinhas só trocam de lugar no ranking depois que a de trás passa a da frente por FAM_TROCA_MARGEM durante FAM_TROCA_S segundos."""
+    if medida is None:
+        return  # quadro sem cor: segura o que há (a média não decai)
+    areas, caixas = medida
+    F = E["fam"]
+    if F is None:
+        E["fam"] = {"a": np.asarray(areas, dtype=np.float64), "onde": caixas, "ordem": [int(i) for i in np.argsort(-areas, kind="stable")],
+                    "pend": [0.0] * (len(FAMILIAS) - 1), "t": agora, "t0": agora}
+        return
+    dt = min(max(agora - F["t"], 0.0), 2.0)
+    F["t"] = agora
+    # no começo vale a média acumulada (a de 2 minutos ainda não existiria): peso 1/(tempo desde o início), nunca menor que o da média móvel
+    wa = max(1 - np.exp(-dt / FAM_TAU_AREA_S), min(dt / max(agora - F["t0"], 1e-6), 1.0))
+    wo = 1 - np.exp(-dt / FAM_TAU_ONDE_S)
+    F["a"] = F["a"] * (1 - wa) + np.asarray(areas) * wa
+    F["onde"] = [a if n is None else (n if a is None else [a[k] * (1 - wo) + n[k] * wo for k in range(4)]) for a, n in zip(F["onde"], caixas)]
+    if agora - F["t0"] < FAM_AQUECE_S:
+        F["ordem"] = [int(i) for i in np.argsort(-F["a"], kind="stable")]
+        return
+    ordem, pend = F["ordem"], F["pend"]
+    for i in range(len(ordem) - 1):
+        a, b = ordem[i], ordem[i + 1]
+        pend[i] = pend[i] + dt if F["a"][b] > F["a"][a] * FAM_TROCA_MARGEM else 0.0
+        if pend[i] >= FAM_TROCA_S:
+            ordem[i], ordem[i + 1] = b, a
+            F["pend"] = [0.0] * len(pend)
+            break
+
+
+def familias_para_gravar():
+    F = E["fam"]
+    if F is None:
+        return None
+    return {"ordem": F["ordem"], "a": [round(float(a), 3) for a in F["a"]],
+            "onde": [None if o is None else [round(float(v), 2) for v in o] for o in F["onde"]]}
+
+
+# ---------- medição de matiz (opt-in: `parede replicas medir <rótulo>`) ----------
+MEDIR_ARQ = os.path.join(os.path.expanduser("~/.local/state/parede"), "medir-matiz")  # existe = medindo; o conteúdo é o rótulo do vídeo
+MEDIR_LOG = os.path.join(os.path.expanduser("~/.local/state/parede"), "matiz.jsonl")
+MEDIR_CADA_S = 5.0
+MEDIR_SAT_RIGIDA, MEDIR_VAL_RIGIDA = 77, 64  # a regra rígida da medição (só cor forte): s > 0,30 e v > 0,25 (0-255); a do detector é COR_SAT_MIN/COR_VAL_MIN
+
+
+def medir_matiz(bgr, agora):
+    """A cada MEDIR_CADA_S, se o arquivo-gatilho existe, anexa uma linha ao log: histogramas de matiz (36 caixas de 10°, fração do QUADRO)
+    pela regra do detector e por uma mais rígida, mais a fração de cor pastel e escura. Só números, nenhum pixel: serve para decidir quantas
+    divisões de cor separam bem em cada tipo de vídeo."""
+    if agora - E["medir_em"] < MEDIR_CADA_S:
+        return
+    E["medir_em"] = agora
+    try:
+        with open(MEDIR_ARQ) as f:
+            rotulo = f.read().strip()
+    except FileNotFoundError:
+        return
+    h, s, v = cv2.split(cv2.cvtColor(bgr, cv2.COLOR_BGR2HSV))
+    h36 = (h.astype(np.int32) * 2 // 10) % 36  # 0..179 -> 0..359° -> caixas de 10°
+    solta = (s > COR_SAT_MIN) & (v > COR_VAL_MIN)
+    rigida = (s > MEDIR_SAT_RIGIDA) & (v > MEDIR_VAL_RIGIDA)
+    n = h.size
+
+    def hist(m):
+        return [round(float(x), 4) for x in np.bincount(h36[m], minlength=36)[:36] / n]
+    linha = {"t": round(agora, 1), "rotulo": rotulo, "cena": E["n_cortes"], "cor": round(float(solta.mean()), 3),
+             "cor_rigida": round(float(rigida.mean()), 3), "pastel": round(float((solta & (s < 64)).mean()), 3),
+             "escura": round(float((solta & (v < 51)).mean()), 3), "h": hist(solta), "h_rigida": hist(rigida)}
+    with open(MEDIR_LOG, "a") as f:
+        f.write(json.dumps(linha) + "\n")
+
+
+# ---------- barras pretas ----------
+def achar_video(cinza):
+    """Retângulo do vídeo (x, y, w, h em frações) sem as barras pretas das bordas, ou None se não há barras.
+    Uma linha/coluna só é barra se ficou preta por todos os últimos segundos (máximo com decaimento): cena escura
+    tem textura, barra é lisa. Com o centro escuro demais (fade, cena escura) nada muda: vale o anterior."""
+    f = cinza.astype(np.float32)
+    H, W = f.shape
+    centro = f[H // 4:3 * H // 4, W // 4:3 * W // 4]
+    if centro.mean() + centro.std() < 2 * BARRA_ESCURA:  # fade para preto ou cena escura: não dá para distinguir de barra; segura
+        return
+    for chave, v in (("lmax", f.mean(axis=1) + f.std(axis=1)), ("cmax", f.mean(axis=0) + f.std(axis=0))):
+        E[chave] = v if E[chave] is None or len(E[chave]) != len(v) else np.maximum(E[chave] * 0.97, v)
+    E["n_video"] += 1
+    if E["n_video"] < BARRA_QUADROS:
+        return
+    achados = []
+    for m, n in ((E["cmax"], W), (E["lmax"], H)):
+        vivas = np.nonzero(m > BARRA_ESCURA)[0]
+        achados.append((int(vivas[0]), int(vivas[-1]) + 1) if len(vivas) else None)
+    if None in achados:
+        return
+    (x0, x1), (y0, y1) = achados
+    novo = np.array([x0 / W, y0 / H, (x1 - x0) / W, (y1 - y0) / H])
+    if novo[2] < VIDEO_MINIMO or novo[3] < VIDEO_MINIMO:
+        return
+    sem_barras = novo[2] > 1 - BARRA_MINIMA and novo[3] > 1 - BARRA_MINIMA
+    E["video"] = None if sem_barras else novo
 
 
 # ---------- rostos rastreados ----------
@@ -258,6 +522,45 @@ def _sobrepoe(a, b):
     return ix > 0 and iy > 0 and ix * iy > 0.25 * min(a["w"] * a["h"], b["w"] * b["h"])
 
 
+def analisar_quadro(grande, agora):
+    img = cv2.resize(grande, (320, round(grande.shape[0] * 320 / grande.shape[1])), interpolation=cv2.INTER_AREA)
+    h, w = img.shape[:2]
+    if E["tam"] != (w, h):
+        detector.setInputSize((w, h))
+        E["tam"] = (w, h)
+        E["ax"] = E["ay"] = None
+        E["n_bordas"] = 0
+    cinza = cv2.cvtColor(grande, cv2.COLOR_BGR2GRAY)
+    cena = cv2.GaussianBlur(cv2.resize(cinza, (80, max(round(cinza.shape[0] * 80 / cinza.shape[1]), 1)), interpolation=cv2.INTER_AREA), (5, 5), 0)
+    if registrar_cortes(cena, agora):
+        esquecer_plano()
+        E["hist"] = E["areas"] = E["rank"] = None  # outro plano, outras cores: a divisão e os tamanhos recomeçam já na cena nova
+    repartir_espectro(grande)
+    atualizar_familias(medir_familias(grande), agora)
+    medir_matiz(grande, agora)
+    achar_video(cinza)
+    atualizar_cantos(cinza)
+    if E["cinema"]:  # cada plano é outro rosto e outro movimento: nada disso guia as lentes (só o texto e as barras)
+        esquecer_plano()
+        return
+    acumular_bordas(cinza)
+    try:
+        _, rostos = detector.detect(img)
+    except cv2.error as e:
+        print("falha do detector:", e, flush=True)
+        rostos = None
+    atualizar_trilhas([np.array(r[:14], dtype=float) / np.array([w, h] * 7) for r in rostos] if rostos is not None else [], agora)
+    p = E["principal"]
+    if p is not None and agora - p["ult"] < 1.5 and p["v"][2] < ROSTO_PEQUENO:
+        H2, W2 = cinza.shape
+        l, t, r, b = achar_camera(p["v"][0] * W2, p["v"][1] * H2, p["v"][2] * W2, p["v"][3] * H2, W2, H2)
+        cam = np.array([l / W2, t / H2, (r - l) / W2, (b - t) / H2])
+        E["cam"] = cam if E["cam"] is None else E["cam"] * 0.8 + cam * 0.2
+    elif p is None or p["v"][2] >= ROSTO_PEQUENO:
+        E["cam"] = None
+    regiao_de_acao(cinza, agora)
+
+
 def main():
     global detector
     detector = cv2.FaceDetectorYN.create(MODELO, "", (320, 180), score_threshold=0.6, nms_threshold=0.3, top_k=8)
@@ -273,31 +576,7 @@ def main():
             E["mtime"] = m
             grande = cv2.imread(QUADRO)  # 480 px: a câmera precisa de borda nítida; o rosto é detectado numa cópia de 320
             if grande is not None:
-                img = cv2.resize(grande, (320, round(grande.shape[0] * 320 / grande.shape[1])), interpolation=cv2.INTER_AREA)
-                h, w = img.shape[:2]
-                if E["tam"] != (w, h):
-                    detector.setInputSize((w, h))
-                    E["tam"] = (w, h)
-                    E["ax"] = E["ay"] = None
-                E["n_bordas"] = 0
-                cinza = cv2.cvtColor(grande, cv2.COLOR_BGR2GRAY)
-                acumular_bordas(cinza)
-                try:
-                    _, rostos = detector.detect(img)
-                except cv2.error as e:
-                    print("falha do detector:", e, flush=True)
-                    rostos = None
-                atualizar_trilhas([np.array(r[:14], dtype=float) / np.array([w, h] * 7) for r in rostos] if rostos is not None else [], agora)
-                p = E["principal"]
-                if p is not None and agora - p["ult"] < 1.5 and p["v"][2] < ROSTO_PEQUENO:
-                    H2, W2 = cinza.shape
-                    l, t, r, b = achar_camera(p["v"][0] * W2, p["v"][1] * H2, p["v"][2] * W2, p["v"][3] * H2, W2, H2)
-                    cam = np.array([l / W2, t / H2, (r - l) / W2, (b - t) / H2])
-                    E["cam"] = cam if E["cam"] is None else E["cam"] * 0.8 + cam * 0.2
-                elif p is None or p["v"][2] >= ROSTO_PEQUENO:
-                    E["cam"] = None
-                regiao_de_acao(cinza, agora)
-                atualizar_cantos(cinza)
+                analisar_quadro(grande, agora)
         # texto: a faixa das legendas com frequência, o quadro todo de vez em quando
         try:
             gm = os.stat(GRANDE).st_mtime
@@ -320,7 +599,10 @@ def main():
             rosto = {"x": v[0], "y": v[1], "w": v[2], "h": v[3], "re": [v[4], v[5]], "le": [v[6], v[7]],
                      "n": [v[8], v[9]], "rm": [v[10], v[11]], "lm": [v[12], v[13]]}
         c = E["cam"]
-        gravar({"ok": rosto is not None, "t": round(agora, 2), **(rosto or {}),
+        v = E["video"]
+        gravar({"ok": rosto is not None, "cinema": E["cinema"], "cena": E["n_cortes"],
+                "espectro": E["espectro"], "familias": familias_para_gravar(),
+                "video": None if v is None else {"x": v[0], "y": v[1], "w": v[2], "h": v[3]}, "t": round(agora, 2), **(rosto or {}),
                 "cam": None if c is None or rosto is None else {"x": c[0], "y": c[1], "w": c[2], "h": c[3]},
                 "vazios": [n for n, sd in E["cantos"].items() if sd < 7.0],
                 "acao": None if E["acao"] is None else {"x": E["acao"][0], "y": E["acao"][1], "w": E["acao"][2], "h": E["acao"][3]},

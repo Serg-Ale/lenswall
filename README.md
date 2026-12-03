@@ -22,7 +22,7 @@ diferente do mesmo quadro, e o enquadramento acompanha o conteúdo (rosto, câme
 
 ## Os layouts
 
-Cada perfil traz 3 layouts próprios; **paredão** e **lupa** valem para todos.
+O layout que abre por padrão é o **espectro**. Cada perfil traz 3 layouts próprios; **tricromia**, **espectro**, **paredão**, **lupa** e **âncoras** valem para todos.
 
 | Perfil | Lentes | Layouts |
 |---|---|---|
@@ -31,11 +31,17 @@ Cada perfil traz 3 layouts próprios; **paredão** e **lupa** valem para todos.
 | jogo / streamer | câmera, cantos ↗↙↘, texto, ação | assistir, metades, cantos |
 | código / palestra | metades ◀▶, topo, terminal, barra lateral | metades, terminal, painéis |
 | filme / série | terços ◀ central ▶, legenda, ação, close | cinema, ação, close |
-| todos | | **paredão** (o quadro remontado em ×5…×1 peças, a abstração cresce para cima) e **lupa** (o mouse escolhe o ponto; 5×, 3,2×, 2×) |
+| todos | | **tricromia** (o quadro 3×, empilhado: só vermelho, só azul, só verde), **espectro** (12 lentes com o quadro inteiro, uma por cor, sempre no mesmo lugar e tamanho para decorar o mapa; clique sobe a lente. `C` troca para faixas *adaptativas*: as cores da cena repartidas em 12 faixas de mesmo peso, com tamanho pela área colorida), **paredão** (o quadro remontado em ×5…×1 peças, a abstração cresce para cima) e **lupa** (o mouse escolhe o ponto; 5×, 3,2×, 2×), e **âncoras** (tecla `8`: 6 famílias de cor fixas, cada uma no seu lugar, só quadros inteiros; as 3 que mais preenchem o vídeo, pela média de minutos, ficam na largura toda, as outras em metades, e a cena colorida de referência fica pequena em cima; o contorno marca onde a cor mora. Estrutura estável: só reordena devagar) |
 
 Regras dos layouts: o **panorama** é rígido (altura exata do vídeo, nunca estica); a faixa de **texto** e a da **câmera**
 têm a altura do formato da lente, então preenchem a largura e ficam centradas; uma lente que mostra o mesmo que outra
 (mais de 55% de uma dentro da outra) ou que não tem o que mostrar (texto sem texto, canto liso e escuro) sai.
+
+## Filmes, séries e desenho
+
+Cortes de cena em ritmo de filme (3 em 30 s) ligam o modo **cinema**: o `auto` vai para o perfil filme e rosto, câmera e
+movimento deixam de guiar as lentes (cada plano é outro rosto), então o enquadramento fica parado. Um minuto sem corte
+desliga. As **barras pretas** (letterbox/pillarbox) são achadas sozinhas e cortadas da área do vídeo; a marcação manual (`V`) tem prioridade.
 
 ## Painel e teclas (no visualizador)
 
@@ -45,9 +51,12 @@ painel, `Esc` fecha (sem painel, fecha o visualizador). Pela linha de comando: `
 
 | Tecla | Ação |
 |---|---|
-| `1`–`5` / `Tab` | layout / próximo |
+| `1`–`7` / `Tab` | layout / próximo |
 | `P` | perfil (auto → apresentador → jogo → código → filme) |
 | `Z` | lentes ⇄ **paredão**: o quadro inteiro repetido em cada célula, preenchendo tudo |
+| `F` / `Shift+F` | filtro de cor nas lentes: normal, preto e branco, noir, sépia, vívido, foco (só a lente maior em cores), matrix, foco matrix, âmbar, gelo, só vermelho/azul/verde e um personalizado |
+| clique | no **espectro**: o clique esquerdo sobe a lente um tamanho (a última do tamanho de cima desce para o lugar dela); o direito solta todas. Pause o vídeo e explore cada cor. No mapa fixo o clique fica até soltar (botão direito) |
+| `C` | espectro: cores **fixas** (padrão) ⇄ **adaptativas** (seguem a cena) |
 | `Espaço` | vídeo cru em tela cheia, com o próprio vídeo desfocado ao fundo |
 | `A` / `T` | rosto automático / **texto automático** liga e desliga |
 | `L` | rótulos das lentes |
@@ -58,9 +67,12 @@ Também por linha de comando (o visualizador lê `~/.local/state/parede/controle
 
 ```
 parede replicas                       abre (a 1ª vez o KDE pergunta qual janela capturar)
-parede replicas layout 1..5           perfil auto|apresentador|jogo|codigo|filme
+parede replicas layout 1..8           perfil auto|apresentador|jogo|codigo|filme
 parede replicas cru|pecas|rotulos|auto|texto|editar [true|false]
 parede replicas lente SLOT sx sy sw sh   marca uma lente (frações 0..1 do vídeo)
+parede replicas filtro 0..13         filtro de cor (0 normal … 6 matrix … 13 personalizado)
+parede replicas filtro manter #ff0000   só essa cor fica colorida, o resto em preto e branco
+parede replicas filtro tinta #00ff41    tudo monocromático nessa cor
 parede replicas escolher              esquece a janela capturada (o KDE pergunta de novo)
 parede replicas parar
 ```

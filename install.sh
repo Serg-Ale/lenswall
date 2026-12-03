@@ -30,6 +30,7 @@ echo "→ scripts em $bin"
 for f in parede parede-captura parede-rosto parede-vigia; do install -m 755 "$raiz/bin/$f" "$bin/$f"; done
 echo "→ visualizador em $share"
 install -m 644 "$raiz/share/replicas.qml" "$share/replicas.qml"
+install -m 644 "$raiz/share/cor.frag.qsb" "$share/cor.frag.qsb"
 echo "→ unidades systemd em $units (o vigia fica desligado: ligue com systemctl --user enable --now parede-vigia)"
 install -m 644 "$raiz"/systemd/*.service "$units/"
 command -v systemctl >/dev/null && systemctl --user daemon-reload 2>/dev/null || true
@@ -42,8 +43,9 @@ if [ "$deps" = yes ]; then
     if command -v uv >/dev/null; then VIRTUAL_ENV="$share/env" uv pip install opencv-python-headless
     else "$share/env/bin/pip" install opencv-python-headless; fi
     [ -s "$share/yunet.onnx" ] || curl -fsSL -o "$share/yunet.onnx" "$modelo_url"
-    sed -i "1s|.*|#!$share/env/bin/python|" "$bin/parede-rosto"  # o detector roda no python do venv
 fi
+# o detector roda no python do venv; reinstalar com --skip-deps não pode devolver o python do sistema (sem OpenCV, o detector morre calado)
+[ -x "$share/env/bin/python" ] && sed -i "1s|.*|#!$share/env/bin/python|" "$bin/parede-rosto"
 
 if [ "$kwin" = yes ]; then
     echo "→ script do KWin em $kwindir"

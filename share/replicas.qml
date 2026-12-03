@@ -5,9 +5,9 @@
 //   40-62%  visão geral: o panorama, sempre inteiro
 //   62-100% ponto doce: as lentes que se consomem
 // Mapa espacial: o que vem da esquerda do quadro aparece à esquerda, o que vem de cima aparece acima.
-// Perfis (P): cada tipo de vídeo traz as próprias lentes e os 3 primeiros layouts; paredão e lupa valem para todos.
+// Perfis (P): cada tipo de vídeo traz as próprias lentes e os 3 primeiros layouts; tricromia, paredão e lupa valem para todos.
 // Lentes marcáveis: E abre o editor; arraste um retângulo e aperte o número da lente (V marca a área do vídeo).
-// Painel: mouse no topo ou M (botões, miniaturas dos layouts, modos). Teclas: M painel · 1-5 layouts · Tab próximo · P perfil · Z lentes ⇄ paredão · Espaço cru · L rótulos · E lentes · Esc.
+// Painel: mouse no topo ou M (botões, miniaturas dos layouts, modos). Teclas: M painel · 1-8 layouts · Tab próximo · P perfil · Z lentes ⇄ paredão · F filtro · C espectro fixo ⇄ adaptativo · Espaço cru · L rótulos · E lentes · Esc.
 // Lançado pelo parede-captura, que grava o nó PipeWire e o fd em ~/.local/state/parede/captura.json.
 import QtQuick
 import QtQuick.Effects
@@ -16,7 +16,10 @@ import org.kde.pipewire
 
 Window {
     id: raiz
-    visible: true
+    // tela cheia pedida pelo próprio Qt (xdg_toplevel), no monitor em retrato: o KWin sozinho deixava a
+    // janela com ~1048 px de altura porque o tamanho ainda estava sendo negociado
+    screen: Qt.application.screens.find(t => t.height > t.width) || Qt.application.screens[Qt.application.screens.length - 1]
+    visibility: Window.FullScreen
     width: 1080
     height: 2560
     title: "parede-replicas"
@@ -27,7 +30,51 @@ Window {
     property string perfil: "auto"            // auto: escolhe sozinho entre apresentador e jogo/streamer pelo tamanho do rosto
     property string escolhaAuto: "jogo"
     readonly property string efetivo: perfil === "auto" ? escolhaAuto : perfil
-    property int layoutAtual: 0
+    property int layoutAtual: 4      // o padrão é o espectro (3 do perfil + tricromia + espectro); mude aqui se mexer na ordem dos layouts
+    property int filtro: 0           // F: filtro de cor das lentes (ver `filtros`)
+    // sat: -1 cinza · tinta/forca: monocromático na cor (fósforo) · matiz/tol: só essa cor fica colorida · foco: só as lentes menores
+    property var filtros: [
+        {nome: "normal"},
+        {nome: "preto e branco", sat: -1},
+        {nome: "noir", sat: -1, contraste: 0.45, brilho: -0.06},
+        {nome: "sépia", sat: -1, tinta: "#d9a066", forca: 0.9},
+        {nome: "vívido", sat: 0.45, contraste: 0.18},
+        {nome: "foco", foco: true, sat: -0.85, brilho: -0.18},                                // a lente maior em cores, o resto em cinza
+        {nome: "matrix", sat: -1, tinta: "#00ff41", forca: 1, contraste: 0.35, brilho: -0.08},
+        {nome: "foco matrix", foco: true, sat: -1, tinta: "#00ff41", forca: 1, contraste: 0.3, brilho: -0.1},  // a lente maior em cores, o resto em verde
+        {nome: "âmbar", sat: -1, tinta: "#ffb000", forca: 1, contraste: 0.3, brilho: -0.05},
+        {nome: "gelo", sat: -1, tinta: "#4cc9ff", forca: 1, contraste: 0.3, brilho: -0.05},
+        {nome: "só vermelho", ok: true, sat: -1, matiz: 28 / 360, tol: 0.07, contraste: 0.15},   // ok: matiz e croma OKLCH (cor.frag, espaco = 1)
+        {nome: "só azul", ok: true, sat: -1, matiz: 255 / 360, tol: 0.09, contraste: 0.15},
+        {nome: "só verde", ok: true, sat: -1, matiz: 145 / 360, tol: 0.09, contraste: 0.15},
+        {nome: "personalizado", ok: true, sat: -1, matiz: 322 / 360, tol: 0.08, contraste: 0.15}              // parede replicas filtro manter|tinta #rrggbb
+    ]
+    function matizOk(cor) {  // matiz OKLCH (0..1) de uma cor: a mesma conta do cor.frag
+        var c = Qt.color(cor);
+        function lin(v) { return v <= 0.04045 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); }
+        var r = lin(c.r), g = lin(c.g), b = lin(c.b);
+        var l = Math.pow(0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b, 1 / 3);
+        var m = Math.pow(0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b, 1 / 3);
+        var s = Math.pow(0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b, 1 / 3);
+        var a = 1.9779984951 * l - 2.4285922050 * m + 0.4505937099 * s, bb = 0.0259040371 * l + 0.7827717662 * m - 0.8086757660 * s;
+        return ((Math.atan2(bb, a) / (2 * Math.PI)) + 1) % 1;
+    }
+    function filtroCor(modo, cor) {  // troca o último filtro e o seleciona
+        var f;
+        if (modo === "tinta") f = {nome: "tinta " + cor, sat: -1, tinta: cor, forca: 1, contraste: 0.3, brilho: -0.05};
+        else f = {nome: "só " + cor, ok: true, sat: -1, matiz: matizOk(cor), tol: 0.08, contraste: 0.15};
+        filtros = filtros.slice(0, filtros.length - 1).concat([f]);
+        filtro = filtros.length - 1;
+    }
+    readonly property var filtroAtual: filtros[filtro]
+    readonly property int celulaMaior: {  // índice da célula de maior área: a que o olhar já está olhando
+        var melhor = 0, area_ = -1;
+        for (var i = 0; i < celulas.length; i++) {
+            var c = celulas[i], a = c.vivo ? c.w * c.h : 0;
+            if (a > area_) { area_ = a; melhor = i; }
+        }
+        return melhor;
+    }
     property bool cru: false         // Espaço: o vídeo inteiro, sem cortes, com o próprio fundo desfocado
     property bool pecas: true        // Z: desligado, toda célula mostra o quadro inteiro preenchendo-a (o paredão)
     property bool rotulosFixos: false
@@ -48,7 +95,38 @@ Window {
 
     // marcações do usuário: {perfil, video: região da janela onde está o vídeo, perfis: {nome: {lente: região}}}
     property var salvo: ({})
-    readonly property var area: salvo.video || {sx: 0, sy: 0, sw: 1, sh: 1}  // onde o vídeo está dentro da janela capturada
+    property var videoAuto: null     // o vídeo sem as barras pretas, achado pelo parede-rosto (frações da janela); null = sem barras
+    property var bandasCor: null     // as 12 faixas {i: início, l: largura, tam: 0..3} do círculo de cores da cena (parede-rosto); null = faixas iguais
+    property bool espectroFixo: true // C: 12 faixas de cor sempre iguais, cada uma num lugar fixo (padrão); desligado, as faixas seguem as cores da cena e os tamanhos a área
+    readonly property var nomesCor: ["vermelho", "laranja", "amarelo", "lima", "verde", "turquesa", "ciano", "céu", "azul", "roxo", "magenta", "rosa"]
+    // o mapa fixo do espectro: o tamanho de cada cor (0 grande, 1 média-grande, 2 média, 3 pequena). Dentro de cada tamanho a ordem é a das cores,
+    // então vermelho e azul grandes no topo; amarelo e ciano médios-grandes; laranja, verde, roxo e magenta médios; lima, turquesa, céu e rosa pequenos
+    readonly property var tamPadrao: [0, 2, 1, 3, 2, 3, 1, 3, 0, 2, 2, 3]
+    property var fixados: []         // lentes do espectro que o usuário puxou com o clique: [[faixa, tamanho], ...] na ordem dos cliques
+    property int cenaId: -1          // contador de cortes do parede-rosto: outro plano, outras cores: as lentes fixadas se soltam
+    readonly property var tamEfetivo: {  // o tamanho de cada faixa: o do detector, com as lentes fixadas trocando de lugar com quem ocupava o tamanho delas
+        var t = [], i, k;
+        for (i = 0; i < 12; i++) t.push(espectroFixo ? tamPadrao[i] : (bandasCor ? bandasCor[i].tam : (i < 2 ? 0 : i < 4 ? 1 : i < 8 ? 2 : 3)));
+        var presas = fixados.map(function (f) { return f[0]; });
+        fixados.forEach(function (f) {
+            var p = f[0], alvo = f[1], q = -1;
+            if (t[p] === alvo) return;
+            for (k = 0; k < 12; k++) if (k !== p && t[k] === alvo && presas.indexOf(k) < 0) q = k;      // a de maior índice entre as soltas (a mais embaixo)
+            for (k = 0; q < 0 && k < 12; k++) if (k !== p && t[k] === alvo) q = k;                       // todas presas: tira de uma delas
+            if (q < 0) return;
+            t[q] = t[p];
+            t[p] = alvo;
+        });
+        return t;
+    }
+    // clique numa lente do espectro: sobe um tamanho e troca de lugar com a última do tamanho de cima, que desce para o tamanho dela
+    function promover(faixa) {
+        var atual = tamEfetivo[faixa];
+        if (atual === 0) return;
+        fixados = fixados.filter(function (f) { return f[0] !== faixa; }).concat([[faixa, atual - 1]]);
+    }
+    property bool cinema: false      // cortes de cena em ritmo de filme: rosto, câmera e ação não guiam as lentes (cada plano é outro)
+    readonly property var area: salvo.video || videoAuto || {sx: 0, sy: 0, sw: 1, sh: 1}  // onde o vídeo está dentro da janela capturada
     readonly property real proporcao: (area.sw * fonte.width) / (area.sh * fonte.height)  // proporção do vídeo, não da janela
 
     // lentes marcáveis de cada perfil: regiões do vídeo (frações) e os layouts de cada um; "0" na altura = a sobra
@@ -130,12 +208,24 @@ Window {
     readonly property var perfilAtual: perfis[efetivo]
     readonly property var slotsAtuais: Object.keys(perfilAtual.slots)
 
-    // layouts 4 e 5 valem para qualquer perfil
+    // as cores das lentes "tri:": matiz (0..1 no círculo de cores) e a largura mantida; o resto vai para preto e branco
+    readonly property var coresTri: ({
+        vermelho: 0.0, laranja: 0.083, amarelo: 0.167, lima: 0.25, verde: 0.333, turquesa: 0.417,
+        ciano: 0.5, "céu": 0.583, azul: 0.667, roxo: 0.75, magenta: 0.833, rosa: 0.917
+    })
+    // layouts 4 em diante valem para qualquer perfil
     readonly property var universais: [
+        // o quadro inteiro três vezes, empilhado: em 9:16 três quadros 16:9 quase enchem a altura; cada um só deixa uma cor colorida
+        {nome: "tricromia", bandas: [{h: 0, c: ["tri:vermelho:0.07"]}, {h: 0, c: ["tri:azul:0.1"]}, {h: 0, c: ["tri:verde:0.1"]}]},
+        // as 12 lentes mostram o quadro INTEIRO, em 4 tamanhos que juntos enchem a tela (montarEspectro). Padrão: mapa fixo (12 cores sempre no mesmo
+        // lugar e tamanho). Com `C` (adaptativo) o círculo de cores DA CENA é repartido em 12 faixas de peso parecido e as de mais área ficam maiores
+        {nome: "espectro", bandas: []},
         {nome: "paredão", bandas: [{h: 0.15, amb: 5, dim: 0.5}, {h: 0.17, amb: 4, dim: 0.65}, {h: 0.20, amb: 3, dim: 0.8},
                                    {h: 0.23, amb: 2}, {h: 0, amb: 1}]},
         {nome: "lupa", bandas: [{h: 0.12, amb: 5, dim: 0.55}, {h: 0.18, c: ["z5"]}, {h: 0.20, c: ["z3"]},
-                               {h: 0.237, c: ["ref"]}, {h: 0, c: ["z2"]}]}
+                               {h: 0.237, c: ["ref"]}, {h: 0, c: ["z2"]}]},
+        // as 3 cores mais preenchidas da cena (parede-rosto), cada uma numa lente com a altura da sua área e o zoom onde ela mora (montarAncoras)
+        {nome: "âncoras", bandas: []}
     ]
     readonly property var layouts: perfilAtual.layouts.concat(universais)
 
@@ -239,9 +329,9 @@ Window {
         return {sx: area.sx + src.sx * area.sw, sy: area.sy + src.sy * area.sh, sw: src.sw * area.sw, sh: src.sh * area.sh};
     }
 
-    function celula(x, y, w, h, src, rotulo, dim) {
+    function celula(x, y, w, h, src, rotulo, dim, filtro) {
         var m = mapear(src);
-        return {x: x, y: y, w: w, h: h, sx: m.sx, sy: m.sy, sw: m.sw, sh: m.sh, fit: 0, vivo: true, rotulo: rotulo, dim: dim};
+        return {x: x, y: y, w: w, h: h, sx: m.sx, sy: m.sy, sw: m.sw, sh: m.sh, fit: 0, vivo: true, rotulo: rotulo, dim: dim, filtro: filtro || null};
     }
 
     // de onde (x, 0..1 no quadro) uma lente vem: as lentes de uma linha seguem essa ordem, para que o que está à
@@ -344,6 +434,18 @@ Window {
 
     // uma lente numa célula w×h: devolve {src, rotulo}
     function lente(tipo, w, h) {
+        if (tipo.indexOf("tri:") === 0) {  // o quadro inteiro com o filtro da própria lente (não o global)
+            if (tipo.charAt(4) === "@") {  // "tri:@i": a faixa i do espectro da cena (ou, sem cor para repartir, a i-ésima de 12 iguais): o quadro inteiro
+                var i = parseInt(tipo.substring(5)), f = espectroFixo || !bandasCor ? {i: i / 12 - 1 / 24, l: 1 / 12} : bandasCor[i];
+                var centro = ((f.i + f.l / 2) % 1 + 1) % 1, graus = Math.round(centro * 360);
+                // a tolerância passa um pouco da meia largura: faixas vizinhas se sobrepõem, e a soma das lentes não deixa emenda escura
+                return {src: cobrir(w, h, 1, 0.5, 0.5), rotulo: espectroFixo ? nomesCor[i] : "cor " + (i + 1) + " · " + graus + "°",
+                        filtro: {sat: -1, contraste: 0.1, matiz: centro, tol: Math.max(f.l / 2 * 1.5, 0.02)}};
+            }
+            var partes = tipo.substring(4).split(":"), nome = partes[0], matiz = coresTri[nome];  // "tri:cor" ou "tri:cor:tolerância"
+            return {src: cobrir(w, h, 1, 0.5, 0.5), rotulo: "só " + nome,
+                    filtro: matiz === undefined ? null : {sat: -1, contraste: 0.15, matiz: matiz, tol: partes[1] ? parseFloat(partes[1]) : 0.045}};
+        }
         if (!pecas)
             return {src: cobrir(w, h, 1, 0.5, 0.5), rotulo: ""};
         if (perfilAtual.slots[tipo]) {
@@ -364,8 +466,70 @@ Window {
         ? [{x: gap / 2, y: gap / 2, w: width - gap, h: height - gap, sx: area.sx, sy: area.sy, sw: area.sw, sh: area.sh, fit: 1, vivo: true, rotulo: "", dim: 1}]
         : montar(layoutAtual)
 
+    // o espectro: 12 quadros inteiros em 4 tamanhos, cada um com a proporção do vídeo (sem corte nem barra). Linhas, de cima para baixo:
+    // 2 grandes (largura toda) · 2 de "2/3 + duas de 1/3 empilhadas" (espelhadas) · 2 linhas de 2 médias. Quem tem mais área colorida
+    // fica com os tamanhos maiores; dentro de cada tamanho, a ordem é a das cores. Tudo encolhe junto se a altura da tela não bastar.
+    function montarEspectro() {
+        var W = width, H = height, g = gap, p = proporcao, tam = [[], [], [], []], i;
+        for (i = 0; i < 12; i++) tam[tamEfetivo[i]].push(i);
+        var total = (2 + 2 * 2 / 3 + 2 / 2) * W / p, s = Math.min(1, H / total), U = W * s, x0 = (W - U) / 2, y = (H - total * s) / 2, out = [];
+        function lente_(x, yy, w, h, faixa) {
+            var l = lente("tri:@" + faixa, w - g, h - g);
+            var c = celula(x + g / 2, yy + g / 2, w - g, h - g, l.src, l.rotulo, 1, l.filtro);
+            c.faixa = faixa;  // qual faixa de cor esta célula mostra (o clique usa)
+            out.push(c);
+        }
+        var hG = U / p, hL = U * 2 / 3 / p, hS = U / 3 / p, hM = U / 2 / p;
+        lente_(x0, y, U, hG, tam[0][0]); y += hG;
+        lente_(x0, y, U, hG, tam[0][1]); y += hG;
+        lente_(x0, y, U * 2 / 3, hL, tam[1][0]); lente_(x0 + U * 2 / 3, y, U / 3, hS, tam[3][0]); lente_(x0 + U * 2 / 3, y + hS, U / 3, hS, tam[3][1]); y += hL;
+        lente_(x0, y, U / 3, hS, tam[3][2]); lente_(x0, y + hS, U / 3, hS, tam[3][3]); lente_(x0 + U / 3, y, U * 2 / 3, hL, tam[1][1]); y += hL;
+        for (var r = 0; r < 2; r++) {
+            lente_(x0, y, U / 2, hM, tam[2][2 * r]); lente_(x0 + U / 2, y, U / 2, hM, tam[2][2 * r + 1]); y += hM;
+        }
+        return out;
+    }
+
+    // âncoras: a parede previsível. Estrutura FIXA, a mesma sempre, só quadros INTEIROS. De cima para baixo: uma linha de meia largura com a 6ª cor e a
+    // cena colorida de referência (pequena, sempre no canto de cima à direita), uma de meia largura com a 4ª e a 5ª, e três na largura toda
+    // (3ª, 2ª e, no ponto doce do olhar embaixo, a que mais preenche o vídeo). Cada cor é uma das 6 famílias fixas (OKLCH, parede-rosto); o que
+    // muda, devagar (média de 2 minutos e 90 s de vantagem de 70% no detector), é em qual lugar cada cor está. Dentro de cada linha a ordem é fixa.
+    // Cor ausente escurece, não some.
+    property var familias: null      // {ordem, a, onde} do parede-rosto; null = a ordem padrão
+    property string famJson: ""
+    readonly property var famNomes: ["vermelho", "laranja", "verde", "ciano", "azul", "roxo"]
+    // matiz OKLCH e meia largura (graus) de cada família: os mesmos valores de FAMILIAS no parede-rosto (um teste confere)
+    readonly property var famMatiz: [28, 85, 145, 200, 255, 322].map(function (g) { return g / 360; })
+    readonly property var famMeia: [22, 35, 30, 22, 33, 40].map(function (g) { return g / 360; })
+    readonly property var famCor: ["#e5484d", "#f5a524", "#46c35f", "#22c5d6", "#3b82f6", "#a855f7"]  // só para o contorno
+    function montarAncoras() {
+        var W = width, H = height, g = gap, p = proporcao, out = [], F = familias;
+        var ordem = F ? F.ordem : [0, 1, 2, 3, 4, 5];
+        function porCor(l) { return l.slice().sort(function (a, b) { return a - b; }); }  // dentro da linha, sempre a ordem do círculo de cores
+        var linhas = [[ordem[5], null], porCor([ordem[3], ordem[4]]), [ordem[2]], [ordem[1]], [ordem[0]]];  // null = a cena colorida de referência
+        function natural(ls) { var t = 0; ls.forEach(function (l) { t += W / l.length / p; }); return t; }
+        while (linhas.length > 2 && natural(linhas) > H) linhas.shift();  // proporção do vídeo alta demais para tudo: a estrutura encolhe, igual sempre
+        while (H / natural(linhas) > 1.3) linhas.unshift([null]);          // vídeo muito largo: mais cenas inteiras em cima
+        var f = Math.max(H / natural(linhas), 1), y = 0;  // a sobra de altura vai para as lentes (corte leve nas laterais, nunca esticado)
+        linhas.forEach(function (l) {
+            var w = W / l.length, h = w / p * f;
+            l.forEach(function (i, j) {
+                var a = i === null ? 1 : (F ? F.a[i] : 1), box = i !== null && F ? F.onde[i] : null;
+                var cl = celula(j * w + g / 2, y + g / 2, w - g, h - g, cobrir(w - g, h - g, 1, 0.5, 0.5),
+                                i === null ? "cena" : famNomes[i] + (F ? " " + Math.round(a * 100) + "%" : ""), a < 0.01 ? 0.45 : 1,
+                                i === null ? {sat: 0} : {ok: true, sat: -1, contraste: 0.1, matiz: famMatiz[i], tol: famMeia[i] * 1.5});  // a cena de referência fica em cores mesmo com o filtro global (F)
+                if (box && a >= 0.01 && box[2] * box[3] < 0.7) { cl.caixa = box; cl.corCaixa = famCor[i]; }  // caixa do quadro todo não diz nada
+                out.push(cl);
+            });
+            y += h;
+        });
+        return out;
+    }
+
     // as células do layout idx na tela inteira (o painel desenha as miniaturas com a mesma conta)
     function montar(idx) {
+        if (layouts[idx].nome === "espectro") return montarEspectro();
+        if (layouts[idx].nome === "âncoras") return montarAncoras();
         var W = width, H = height, g = gap, out = [], i, j;
         var bandas = layouts[idx].bandas, todos = [];
         bandas.forEach(function (b) { if (b.c) b.c.forEach(function (t) { todos.push(t); }); });
@@ -377,6 +541,7 @@ Window {
             if (b.c && c.length === 0) continue;
             var it = {b: b, c: c, h: -1, rigida: false};
             if (b.c && c.length === 1 && c[0] === "panorama") { it.h = (W - g) / proporcao + g; it.rigida = true; }
+            else if (b.c && c.every(function (t) { return t.indexOf("tri:") === 0 && t.charAt(4) !== "@"; })) { it.h = (W / c.length - g) / proporcao + g; it.rigida = true; }  // cada lente é o quadro inteiro, então a faixa tem a altura dele
             else if (b.auto) { it.h = alturaAuto(c); if (it.h <= 0) continue; }
             else if (b.h > 0) it.h = b.h * H;
             if (it.h < 0) nflex++; else if (it.rigida) rigida += it.h; else elastica += it.h;
@@ -399,7 +564,7 @@ Window {
                 var w = W / qi.c.length, ordem = ordenar(qi.c);
                 for (j = 0; j < ordem.length; j++) {
                     var cw = w - g, ch = bh - g, l = lente(ordem[j], cw, ch);
-                    out.push(celula(j * w + g / 2, y + g / 2, cw, ch, l.src, l.rotulo, 1));
+                    out.push(celula(j * w + g / 2, y + g / 2, cw, ch, l.src, l.rotulo, 1, l.filtro));
                 }
             }
             y += bh;
@@ -408,7 +573,7 @@ Window {
     }
     // a lente de referência da lupa: o quadro inteiro, onde o mouse aponta (não é um índice fixo: o ambiente tem 5 células)
     readonly property var celulaRef: celulas.find(function (c) { return c.rotulo.indexOf("referência") === 0; }) || null
-    readonly property var vazia: ({x: width / 2, y: height / 2, w: 0, h: 0, sx: 0, sy: 0, sw: 1, sh: 1, fit: 0, vivo: false, rotulo: "", dim: 1})
+    readonly property var vazia: ({x: width / 2, y: height / 2, w: 0, h: 0, sx: 0, sy: 0, sw: 1, sh: 1, fit: 0, vivo: false, rotulo: "", dim: 1, filtro: null})
     readonly property bool rotulos: rotulosFixos || dica.opacity > 0.05
 
     function salvar() {
@@ -535,6 +700,22 @@ Window {
             property real sh_: alvo.sh
             property real fit_: alvo.fit
             clip: true
+            // filtro de cor: só vira camada (uma passada a mais na GPU) quando há filtro para esta célula
+            // o da própria lente (tricromia) ou o global (F), que no "foco" poupa a lente maior
+            readonly property var filtroCel: alvo.filtro ? alvo.filtro
+                : (raiz.filtro !== 0 && (!raiz.filtroAtual.foco || index !== raiz.celulaMaior) ? raiz.filtroAtual : null)
+            layer.enabled: filtroCel !== null
+            layer.effect: ShaderEffect {
+                fragmentShader: "cor.frag.qsb"   // ao lado do replicas.qml (compilado de cor.frag)
+                property real sat: (cel.filtroCel || {}).sat || 0
+                property real contraste: (cel.filtroCel || {}).contraste || 0
+                property real brilho: (cel.filtroCel || {}).brilho || 0
+                property real forcaTinta: (cel.filtroCel || {}).forca || 0
+                property real matiz: (cel.filtroCel || {}).matiz === undefined ? -1 : cel.filtroCel.matiz
+                property real tolerancia: (cel.filtroCel || {}).tol || 0.08
+                property real espaco: (cel.filtroCel || {}).ok ? 1 : 0
+                property color tinta: (cel.filtroCel || {}).tinta || "white"
+            }
 
             Behavior on x { NumberAnimation { duration: 320; easing.type: Easing.OutCubic } }
             Behavior on y { NumberAnimation { duration: 320; easing.type: Easing.OutCubic } }
@@ -555,6 +736,20 @@ Window {
                 live: true
                 textureSize: Qt.size(Math.max(1, Math.round(cel.alvo.w)), Math.max(1, Math.round(cel.alvo.h)))  // tamanho final da célula (não o animado: realocaria a cada quadro)
                 sourceRect: Qt.rect(cel.sx_ * fonte.width, cel.sy_ * fonte.height, cel.sw_ * fonte.width, cel.sh_ * fonte.height)
+            }
+
+            // onde a cor mora (âncoras): contorno na própria cor, sobre o quadro inteiro da lente
+            Rectangle {
+                readonly property var cx: cel.alvo.caixa || [0, 0, 0, 0]
+                visible: !!cel.alvo.caixa && cel.fit_ < 0.01
+                // a caixa está em frações do vídeo; a lente mostra a região (sx_, sy_, sw_, sh_) da janela
+                x: ((raiz.area.sx + cx[0] * raiz.area.sw) - cel.sx_) / cel.sw_ * cel.width
+                y: ((raiz.area.sy + cx[1] * raiz.area.sh) - cel.sy_) / cel.sh_ * cel.height
+                width: cx[2] * raiz.area.sw / cel.sw_ * cel.width
+                height: cx[3] * raiz.area.sh / cel.sh_ * cel.height
+                color: "transparent"
+                border.width: 2
+                border.color: cel.alvo.corCaixa || "white"
             }
 
             // vídeo cru: o quadro inteiro sobre o próprio fundo desfocado
@@ -619,6 +814,19 @@ Window {
             border.color: "#ffd24a"
             border.width: 2
             radius: 3
+        }
+    }
+
+    // espectro interativo: clique esquerdo puxa a lente para um tamanho maior (a que ocupava o lugar desce); direito solta todas
+    MouseArea {
+        anchors.fill: parent
+        acceptedButtons: Qt.LeftButton | Qt.RightButton
+        enabled: raiz.layouts[raiz.layoutAtual].nome === "espectro" && !raiz.cru && !raiz.editando
+        cursorShape: Qt.PointingHandCursor
+        onClicked: (m) => {
+            if (m.button === Qt.RightButton) { raiz.fixados = []; return; }
+            var c = raiz.celulas.find(function (c) { return m.x >= c.x && m.x <= c.x + c.w && m.y >= c.y && m.y <= c.y + c.h; });
+            if (c && c.faixa !== undefined) raiz.promover(c.faixa);
         }
     }
 
@@ -720,6 +928,8 @@ Window {
             horizontalAlignment: Text.AlignHCenter
             text: (raiz.perfil === "auto" ? "auto → " : "") + raiz.perfilAtual.nome + "  ·  " + (raiz.cru ? "vídeo cru" : raiz.layouts[raiz.layoutAtual].nome)
                   + (raiz.pecas ? "" : "  ·  paredão: quadro inteiro em cada célula")
+                  + (raiz.layouts[raiz.layoutAtual].nome === "espectro" ? (raiz.espectroFixo ? "  ·  cores fixas" : "  ·  cores adaptativas") : "")
+                  + (raiz.filtro !== 0 ? "  ·  filtro: " + raiz.filtroAtual.nome : "") + (raiz.cinema ? "  ·  cinema (cortes)" : "")
                   + (raiz.rosto && raiz.autoRosto ? "  ·  rosto auto" : "") + (raiz.autoTexto ? "  ·  texto auto" : "  ·  texto manual")
                   + "\nmouse no topo ou M abre o painel (botões e teclas) · Esc fecha"
         }
@@ -738,8 +948,25 @@ Window {
             var r;
             try { r = JSON.parse(x.responseText); } catch (e) { return; }
             raiz.textos = r.texto || [];
-            raiz.acaoDet = r.acao || null;
             raiz.vazios = r.vazios || [];
+            var v = r.video ? {sx: r.video.x, sy: r.video.y, sw: r.video.w, sh: r.video.h} : null;
+            if (JSON.stringify(v) !== JSON.stringify(raiz.videoAuto)) raiz.videoAuto = v;
+            raiz.cinema = !!r.cinema;
+            if (r.cena !== raiz.cenaId) { raiz.cenaId = r.cena; if (!raiz.espectroFixo) raiz.fixados = []; }  // no mapa fixo os cliques ficam até você soltar
+            var novas = r.espectro || null, velhas = raiz.bandasCor;  // só troca se alguma faixa andou ou mudou de tamanho: as lentes não piscam à toa
+            var mudou = !novas !== !velhas;
+            if (novas && velhas) mudou = novas.some(function (b, i) { return b.tam !== velhas[i].tam || Math.abs(b.i - velhas[i].i) > 0.006 || Math.abs(b.l - velhas[i].l) > 0.006; });
+            if (mudou) raiz.bandasCor = novas;
+            var fj = r.familias ? JSON.stringify(r.familias) : "";  // só troca se algo mudou (o detector já arredonda: sem tremor)
+            if (fj !== raiz.famJson) { raiz.famJson = fj; raiz.familias = r.familias || null; }
+            if (raiz.cinema) {  // filme/série/desenho: o perfil é o de filme e nada de seguir rosto ou movimento
+                raiz.acaoDet = null;
+                if (raiz.rosto !== null) raiz.rosto = null;
+                raiz.escolhaAuto = "filme";
+                return;
+            }
+            if (raiz.escolhaAuto === "filme") raiz.escolhaAuto = "jogo";  // saiu do cinema: o tamanho do rosto decide de novo
+            raiz.acaoDet = r.acao || null;
             if (!r.ok) { if (raiz.rosto !== null) raiz.rosto = null; return; }
             var a = raiz.rosto;
             if (!a || Math.abs(a.x - r.x) > 0.004 || Math.abs(a.y - r.y) > 0.004 || Math.abs(a.w - r.w) > 0.004 || Math.abs(a.h - r.h) > 0.004
@@ -772,6 +999,11 @@ Window {
             if (c.painel !== undefined) { painel.aberto = c.painel; painel.fixo = c.painel; }
             if (c.rotulos !== undefined) raiz.rotulosFixos = c.rotulos;
             if (c.auto !== undefined) raiz.autoRosto = c.auto;
+            if (c.coresFixas !== undefined) { raiz.espectroFixo = c.coresFixas; raiz.fixados = []; }
+            if (c.promover !== undefined) raiz.promover(c.promover);   // o mesmo que clicar na lente dessa faixa (0-11)
+            if (c.soltar) raiz.fixados = [];
+            if (c.filtroCor !== undefined) raiz.filtroCor(c.filtroCor.modo, c.filtroCor.cor);
+            if (c.filtro !== undefined) raiz.filtro = Math.min(Math.max(c.filtro, 0), raiz.filtros.length - 1);
             if (c.texto !== undefined) raiz.definirAutoTexto(c.texto);
             if (c.marcar !== undefined) raiz.marcar(c.marcar.slot, c.marcar);
             dica.mostrar();
@@ -852,7 +1084,10 @@ Window {
             "cinema": "O filme em terços (esquerda, centro, direita) com a legenda embaixo.",
             "ação": "Onde a cena se mexe ganha uma lente grande, acompanhando o movimento.",
             "close": "Uma ampliação do centro da cena, para ver detalhe.",
+            "tricromia": "O quadro inteiro três vezes, empilhado: só o vermelho, só o azul e só o verde ficam coloridos.",
+            "espectro": "12 lentes com o quadro inteiro, uma por cor, sempre no mesmo lugar para você decorar o mapa. Clique sobe a lente de tamanho (a de cima desce); clique direito solta. C troca para as faixas adaptativas, que seguem as cores da cena.",
             "paredão": "O mesmo quadro remontado em ×5 a ×1 peças; a abstração cresce para cima.",
+            "âncoras": "Estrutura fixa, só quadros inteiros: 6 cores, cada uma no seu lugar. As 3 que mais preenchem o vídeo (média de minutos) ficam na largura toda, as outras em metades, e a cena colorida de referência fica pequena no canto de cima. O contorno marca onde a cor mora.",
             "lupa": "Mexa o mouse sobre a lente de referência: as ampliações (5×, 3,2×, 2×) seguem o ponto."
         })
         readonly property string ajudaPadrao: "Perfil em uso: " + raiz.perfilAtual.nome + (raiz.perfil === "auto" ? " (escolhido pelo auto)" : "") + ". "
@@ -1001,7 +1236,7 @@ Window {
                     width: conteudo.width - fechar.width - 8
                     anchors.verticalCenter: parent.verticalCenter
                     color: "#7d8496"; font.pixelSize: 13; wrapMode: Text.WordWrap
-                    text: "Teclas: 1-5 layout · Tab próximo · P perfil · M fixa o painel · Esc fecha"
+                    text: "Teclas: 1-8 layout · Tab próximo · P perfil · M fixa o painel · Esc fecha"
                 }
                 Botao { id: fechar; width: 150; implicitHeight: 34; texto: "Encerrar"; onClicado: Qt.quit() }
             }
@@ -1026,7 +1261,7 @@ Window {
                 return;
             }
             if (e.key === Qt.Key_Escape) { if (painel.aberto) painel.fechar(); else Qt.quit(); return; }
-            if (e.key >= Qt.Key_1 && e.key <= Qt.Key_5) raiz.irLayout(e.key - Qt.Key_1);
+            if (e.key >= Qt.Key_1 && e.key <= Qt.Key_8) raiz.irLayout(e.key - Qt.Key_1);
             else if (e.key === Qt.Key_Tab) raiz.irLayout((raiz.layoutAtual + 1) % raiz.layouts.length);
             else if (e.key === Qt.Key_M) { if (painel.fixo) painel.fechar(); else { painel.fixo = true; painel.aberto = true; } }
             else if (e.key === Qt.Key_P) raiz.trocarPerfil(raiz.ordemPerfis[(raiz.ordemPerfis.indexOf(raiz.perfil) + 1) % raiz.ordemPerfis.length]);
@@ -1034,6 +1269,8 @@ Window {
             else if (e.key === Qt.Key_Z) raiz.pecas = !raiz.pecas;
             else if (e.key === Qt.Key_L) raiz.rotulosFixos = !raiz.rotulosFixos;
             else if (e.key === Qt.Key_A) raiz.autoRosto = !raiz.autoRosto;
+            else if (e.key === Qt.Key_C) { raiz.espectroFixo = !raiz.espectroFixo; raiz.fixados = []; }
+            else if (e.key === Qt.Key_F) raiz.filtro = (raiz.filtro + (e.modifiers & Qt.ShiftModifier ? raiz.filtros.length - 1 : 1)) % raiz.filtros.length;
             else if (e.key === Qt.Key_T) raiz.definirAutoTexto(!raiz.autoTexto);
             else if (e.key === Qt.Key_E) { raiz.editando = true; editor.sel = Qt.rect(0, 0, 0, 0); }
             else return;
